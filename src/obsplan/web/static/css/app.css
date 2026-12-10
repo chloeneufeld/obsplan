@@ -155,6 +155,7 @@ table.t th.hl { color: var(--text); background: var(--shade-2); }
 table.t td { padding: 4px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 table.t tr:hover td { background: var(--shade); }
 table.t tr.sel td { background: var(--shade-2); }
+table.t tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
 table.t td.num, table.t th.num, .num { text-align: right; font-variant-numeric: tabular-nums; }
 tr.rowlink { cursor: pointer; }
 table.sheet td { padding-top: 5px; padding-bottom: 5px; }

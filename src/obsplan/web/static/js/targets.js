@@ -41,6 +41,11 @@ function targetsPage() {
       await this.load();
       const want = OP.ctx().target_id;
       const t = this.targets.find((x) => x.id === want); if (t) this.sel = t;
+      document.addEventListener("op-vis-pick", (e) => {          // a curve was clicked on the plot
+        const x = this.targets.find((q) => q.id === e.detail); if (!x) return;
+        this.sel = x;
+        this.$nextTick(() => { const row = document.querySelector(`tr[data-tid="${x.id}"]`); if (row) row.scrollIntoView({ block: "nearest", behavior: "smooth" }); });
+      });
     },
     async load() {
       let cfgs;

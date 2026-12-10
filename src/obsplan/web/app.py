@@ -418,7 +418,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
     @app.get("/api/surveys")
     def surveys():
         from ..surveys.legacy import SURVEYS
-        return [dict(key=k, label=v["label"]) for k, v in SURVEYS.items() if not v.get("hidden")]
+        return [dict(key=k, label=v["label"]) for k, v in SURVEYS.items()]
 
     @app.get("/api/targets/{tid}/image.json")
     def image_meta(tid: int, size: int = 575, pixscale: float = 0.262, ra: float | None = None, dec: float | None = None,

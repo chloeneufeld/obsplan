@@ -156,7 +156,7 @@
   <div class="center">
     <div class="toolbar">
       <button class="sm ghost" @click="showL=!showL; $nextTick(() => fitAspect())" :title="showL ? 'Hide the target panel' : 'Show the target panel'">◧</button>
-      <select x-model="survey" @change="setSurvey()" title="Survey image" style="max-width:170px">
+      <select x-model="survey" @change="setSurvey()" title="Survey image. Legacy (newest) uses DR11 where it covers the field, then DR10, then DR9." style="max-width:170px">
         <template x-for="sv in surveys" :key="sv.key"><option :value="sv.key" x-text="sv.label" :selected="sv.key===survey"></option></template>
       </select>
       <select x-model="imgPreset" @change="loadImage()" title="Field of view">

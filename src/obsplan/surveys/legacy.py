@@ -41,13 +41,12 @@ BASE_URL = "https://www.legacysurvey.org/viewer/cutout.fits"
 JPEG_URL = "https://www.legacysurvey.org/viewer/jpeg-cutout"
 DEFAULT_LAYERS = ("ls-dr11", "ls-dr10", "ls-dr9")
 SURVEYS = {
-    "auto": dict(label="Legacy Surveys (grz)", layers=DEFAULT_LAYERS),
+    "auto": dict(label="Legacy (newest)", layers=DEFAULT_LAYERS),      # DR11, else DR10, else DR9
+    "ls-dr11": dict(label="Legacy DR11", layers=("ls-dr11",)),
+    "ls-dr10": dict(label="Legacy DR10", layers=("ls-dr10",)),
+    "ls-dr9": dict(label="Legacy DR9", layers=("ls-dr9",)),
     "sdss": dict(label="SDSS (gri)", layers=("sdss",), bands="gri"),
     "galex": dict(label="GALEX (FUV + NUV)", layers=("galex",), jpeg=True),
-    # single releases: still accepted (old preferences / links), not offered in the menu
-    "ls-dr11": dict(label="Legacy DR11", layers=("ls-dr11",), hidden=True),
-    "ls-dr10": dict(label="Legacy DR10", layers=("ls-dr10",), hidden=True),
-    "ls-dr9": dict(label="Legacy DR9", layers=("ls-dr9",), hidden=True),
 }
 MAX_SIZE = 3000
 

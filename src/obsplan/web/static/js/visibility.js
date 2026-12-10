@@ -133,7 +133,10 @@ function visPage() {
     plotOpts() {
       return { mode: this.ymode, maxAm: this.maxAm, show: (t) => this.shown[t.name], focus: this.ctxName(), blocks: this.blocks, cursor: this.cursor,
                cursorEl: document.getElementById("vcursor"),
-               onClick: (i) => { this.cursor = i; this.moveCursor(); } };
+               onClick: (i) => { this.cursor = i; this.moveCursor(); },
+               // run targets only: a click on a curve highlights the target (here and in the list), a click on its name opens its page
+               onPick: quick ? null : (t) => { if (t.id) { Alpine.store("ctx").set({ target_id: t.id, pointing_id: null }); document.dispatchEvent(new CustomEvent("op-vis-pick", { detail: t.id })); } },
+               onLabel: quick ? null : (t) => { if (t.id) location.href = `/runs/${OP.runId}/targets/${t.id}`; } };
     },
     moveCursor() { const el = document.getElementById("amplot"); if (el && el.data) Plotly.relayout(el, { shapes: OP.visShapes(this.v, this.plotOpts()) }); },
     plot() {

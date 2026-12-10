@@ -12,7 +12,7 @@
   <div class="card tvis" x-data="Object.assign(visPage(), {open: OP.pref('tvisOpen', true)})" style="margin-bottom:14px">
     <div class="row" style="gap:12px;flex-wrap:wrap">
       <h3 style="margin:0">Visibility</h3>
-      <span class="small faint" x-text="listNote()"></span>
+      <span class="small faint" x-text="listNote()"></span><span class="small faint" x-show="open">· click a curve to highlight the target, its name to open it</span>
       <span class="grow"></span>
       <template x-if="open"><span class="row" style="gap:12px;flex-wrap:wrap">
         <label class="inline small">Max airmass <input type="number" step="0.1" min="1" max="3" x-model.number="maxAm" @change="load()" style="width:60px"></label>
@@ -62,7 +62,7 @@
         </tr></thead>
         <tbody>
           <template x-for="(t, i) in rows()" :key="t.id">
-            <tr class="rowlink" :class="sel && sel.id===t.id && 'sel'" @click="open(t)">
+            <tr class="rowlink" :data-tid="t.id" :class="sel && sel.id===t.id && 'sel'" @click="open(t)">
               <td @click.stop><input type="checkbox" :value="t.id" x-model.number="checked" title="Select"></td>
               <td @click.stop><button class="eyebtn" :class="isShown(t) || 'off'" @click="togglePlot(t)" :title="isShown(t) ? 'shown on the plot: click to hide' : 'hidden from the plot: click to show'"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 20L20 4"/></svg></button></td>
               <td><div class="row" style="gap:6px"><span class="dot" :style="`background:${OP.color(t.color)}`"></span><a :href="`/runs/${OP.runId}/targets/${t.id}`" @click.stop><b x-text="t.name"></b></a>

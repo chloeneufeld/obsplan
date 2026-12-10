@@ -168,7 +168,7 @@ def test_survey_choice_and_galex_wcs(client):
     from obsplan.surveys.render import rgb_image
     c, p, rid = client
     keys = [s["key"] for s in c.get("/api/surveys").json()]
-    assert keys == ["auto", "sdss", "galex"]                      # single Legacy releases are folded into "auto"
+    assert keys == ["auto", "ls-dr11", "ls-dr10", "ls-dr9", "sdss", "galex"]
     assert legacy.SURVEYS["auto"]["layers"] == ("ls-dr11", "ls-dr10", "ls-dr9") and legacy.SURVEYS["sdss"]["bands"] == "gri"
     ra, dec, size, ps = 150.0, 2.0, 120, 1.5
     img = np.zeros((size, size, 3), np.uint8)

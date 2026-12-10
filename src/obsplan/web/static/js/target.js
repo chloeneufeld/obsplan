@@ -8,7 +8,7 @@ function targetPage() {
     selT: null, selP: null, showL: true,
     // image
     img: blank(), imgPreset: OP.pref("imgPreset", "575|0.262"), imgCenter: null, qval: 20, _gen: 0,
-    surveys: [{ key: "auto", label: "Legacy Surveys (grz)" }], survey: OP.pref("survey", "auto"),
+    surveys: [{ key: "auto", label: "Legacy (newest)" }], survey: OP.pref("survey", "auto"),
     vb: { x: 0, y: 0, w: 575, h: 575 }, layers: OP.pref("ptLayers", { slices: false, others: true, labels: true }),
     // editing
     mode: "select", drag: null, hud: "", meas: [], measText: "", undoStack: [], redoStack: [],

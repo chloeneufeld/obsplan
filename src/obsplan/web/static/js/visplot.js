@@ -67,7 +67,7 @@
         yLow.push(ok && (!r || !rPrev || !rNext) ? y : null);
       }
       const isStd = t.kind === "standard";
-      tr.push({ x, y: yOk, name: (isStd ? "★ " : "") + t.name, mode: "lines", legendgroup: t.name, line: { color: col, width: focus ? 4.5 : 2, dash: isStd ? "dash" : "solid" }, opacity: dim,
+      tr.push({ x, y: yOk, meta: { target: t.name }, name: (isStd ? "★ " : "") + t.name, mode: "lines", legendgroup: t.name, line: { color: col, width: focus ? 4.5 : 2, dash: isStd ? "dash" : "solid" }, opacity: dim,
         hovertemplate: `${OP.esc(t.name)}: %{y:${alt ? ".0f}°" : ".2f}"}<extra></extra>` });
       tr.push({ x, y: yLow, name: t.name + " (out of reach)", mode: "lines", legendgroup: t.name, showlegend: false, hoverinfo: "skip",
         line: { color: col, width: 1.2, dash: "dot" }, opacity: 0.45 * dim });
@@ -80,12 +80,13 @@
     tr.push({ x, y: v.moon_alt.map((a) => (a < 0 ? null : a)), name: "Moon alt", yaxis: alt ? "y" : "y2", mode: "lines",
       line: { color: OP.css("--faint"), width: 1, dash: "dot" }, hovertemplate: "Moon %{y:.0f}°<extra></extra>" });
     // name labels: at transit if it is within reach on the plot, otherwise at the highest point in the night
-    const ann = [];
+    const ann = [], annTargets = [];
     for (const t of v.targets.filter(show)) {
       let i = -1, best = -99;
       t.altitude.forEach((a, k) => { if (a != null && a > best && v.sun_alt[k] < -6) { best = a; i = k; } });
       if (i < 0 || best < (alt ? 0 : 17.9)) continue;
-      ann.push({ x: x[i], y: alt ? best : Math.max(t.airmass[i], 1), text: OP.esc((t.kind === "standard" ? "★ " : "") + t.name), showarrow: false, yshift: 9,
+      annTargets[ann.length] = t;
+      ann.push({ x: x[i], y: alt ? best : Math.max(t.airmass[i], 1), text: OP.esc((t.kind === "standard" ? "★ " : "") + t.name), showarrow: false, yshift: 9, captureevents: !!o.onLabel,
         font: { size: 10, color: OP.color(t.color, t.kind === "standard" ? OP.css("--cal") : undefined) } });
     }
     const n = v.night;
@@ -111,9 +112,23 @@
     if (o.xrange) layout.xaxis.range = o.xrange.map((t) => OP.zoneISO(new Date(t).toISOString()));
     if (o.margin) layout.margin = Object.assign({}, layout.margin, o.margin);
     Plotly.react(el, tr, layout, OP.plotConfig);
-    el.removeAllListeners && el.removeAllListeners("plotly_click");
+    if (el.removeAllListeners) { el.removeAllListeners("plotly_click"); el.removeAllListeners("plotly_clickannotation"); }
     if (o.cursorEl) OP.alignCursor(el, o.cursorEl, o.cursorSpan && o.cursorSpan[0], o.cursorSpan && o.cursorSpan[1]);
     if (o.onClick) el.on("plotly_click", (ev) => { const i = ev.points[0].pointIndex; if (i != null) o.onClick(i, ev.points[0]); });
+    // a click on (or within 10 px of) a target's curve picks that target; a click on its name label opens it
+    if (o.onPick) el.on("plotly_click", (ev) => {
+      if (!ev.event) return;
+      const py = ev.event.clientY - el.getBoundingClientRect().top;
+      let best = null, d = 10;
+      for (const p of ev.points) {
+        const name = p.data.meta && p.data.meta.target; if (!name || p.y == null) continue;
+        const k = Math.abs(p.yaxis.l2p(p.yaxis.d2l(p.y)) + p.yaxis._offset - py);
+        if (k < d) { d = k; best = name; }
+      }
+      const t = best && v.targets.find((x) => x.name === best);
+      if (t) o.onPick(t);
+    });
+    if (o.onLabel) el.on("plotly_clickannotation", (ev) => { const t = annTargets[ev.index]; if (t) o.onLabel(t); });
   };
 
   // put a range slider exactly under the plot's x axis, so its thumb sits on the cursor line
