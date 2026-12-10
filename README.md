@@ -36,10 +36,13 @@ During your observing night, **Schedule → Tonight** has a clock, a checklist, 
 
 ## Options
 
-| `obsplan serve --offline` | use without a network; requires pre-downloaded images and lookups |
-| `obsplan serve --port 9000` | use another port |
-| `obsplan serve --no-browser` | don't open a browser window |
-| `obsplan serve --data NEW/PATH` | move yo udata to another folder | 
+ `obsplan serve --offline` | use without a network; requires pre-downloaded images and lookups 
+
+ `obsplan serve --port 9000` | use another port 
+
+ `obsplan serve --no-browser` | don't open a browser window 
+ 
+ `obsplan serve --data NEW/PATH` | move your data to another folder 
 
 ## Updating
 
@@ -48,9 +51,4 @@ git pull
 pip install -e .
 ```
 
-(your data folder will not change).
-
-## More
-
-- `docs/verification.md`: where each instrument number comes from and what is not yet verified.
-- `docs/architecture.md`: how the code is organized.
+(your data folder will not be affected)
