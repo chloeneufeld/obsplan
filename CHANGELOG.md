@@ -13,11 +13,4 @@ First public release.
 - One stylesheet with one look for tabs, panels, popovers and the observing-log sheet; the saving indicator is in
   the top bar on every page.
 - Shorter on-page text throughout; the app says "setup" everywhere.
-- **Browser only.** `obsplan serve` is the one command (options: `--offline`, `--port`, `--data`); the other commands, the notebook and the notebook-facing
-  Python functions are gone. Moving the data folder and going back to a snapshot are described in Settings.
-- Removed: automatic scheduling, the per-frame log with FITS-header ingest, and code with no page behind it
-  (readiness checklist, replanning, per-target image upload, next-block ranking, redirects from pages that no longer
-  exist). `scipy` is no longer required. The database layout is unchanged.
-- `scripts/check_private.py` replaces the release-zip script: it checks every file git would publish.
-
-Earlier versions were not published.
+- **Browser only.** `obsplan serve` is the one command (options: `--offline`, `--port`, `--data`)
