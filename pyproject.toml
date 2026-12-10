@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "obsplan"
-version = "0.10.0"
+version = "0.11.0"
 description = "Local-first observing planner for Keck/KCWI: visibility, Legacy Survey finding charts, IFU pointings, standards, scheduling and starlists."
 readme = "README.md"
 license = { text = "MIT" }

@@ -178,6 +178,20 @@ def rows_from_plan(p, run_id, night_id) -> list[dict]:
             p_ = pts.get(b.get("pointing_id")) or {}
             sky_name = pts[p_["sky_ids"][0]]["name"] if p_.get("sky_ids") and p_["sky_ids"][0] in pts else f"{name}_sky"
         first = True
+        steps = inst.recipe_steps(rp) if hasattr(inst, "recipe_steps") else []
+        if steps:                                         # a step-by-step preset: one row per exposure of each step
+            for _ in range(int((b.get("estimate") or {}).get("repeats") or 1)):
+                for s in steps:
+                    sky = s["kind"] == "sky" and role == "sci"
+                    n = max(s["blue_n"], 1 if s["red_n"] else 0)
+                    note = f"{s['red_n']} red per {s['blue_n']} blue" if s["red_n"] and s["blue_n"] and s["red_n"] != s["blue_n"] else ""
+                    for k in range(n):
+                        rows.append(_blank_row(target=sky_name if sky else name, b_exptime=s["blue_s"] if s["blue_n"] else "",
+                                               r_exptime=s["red_s"] if s["red_n"] else "", pa=pa if first or sky else "",
+                                               obs_type="sky" if sky else role, b_notes=s["label"] if k == 0 else "",
+                                               r_notes=note if k == 0 else ""))
+                        first = False
+            continue
         red_note = f"{nr} red per blue" if nr != n_exp and n_exp else ""
         for step in seq:
             if step == "sky":

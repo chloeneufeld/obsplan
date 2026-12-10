@@ -45,7 +45,7 @@
       <td><b>{{ r.label }}</b>{% if r.kind != 'science' %} <span class="kind">{{ r.kind }}</span>{% endif %}</td>
       <td class="mono">{{ r.ra }}</td><td class="mono">{{ r.dec }}</td>
       <td class="mono">{% if r.pa is not none %}{{ "%.1f"|format(r.pa) }}°{% if r.rotdest is not none and (r.rotdest - r.pa)|abs > 0.05 %} (rot {{ "%.1f"|format(r.rotdest) }}){% endif %}{% endif %}</td>
-      <td style="white-space:nowrap">{{ r.config }}</td><td style="white-space:nowrap">{{ r.exposures }}</td><td>{{ r.minutes }}</td><td class="mono">{{ r.airmass }}</td><td>{{ r.notes }}</td>
+      <td style="white-space:nowrap">{{ r.config }}</td><td style="white-space:nowrap">{{ r.exposures }}{% for s in r.steps %}<br><span class="small">{{ s }}</span>{% endfor %}</td><td>{{ r.minutes }}</td><td class="mono">{{ r.airmass }}</td><td>{{ r.notes }}</td>
     </tr>
   {% else %}
     <tr><td colspan="14">Nothing is scheduled on this night yet.</td></tr>

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.0
+
+- **Step-by-step exposure presets.** A preset can list every stop at a pointing in order (for example Sky 1, Very short, Short, Medium, Deep 1, Sky 2, ...), each with its own blue and red exposures. The time of each step and the total are shown; the steps appear on the target's page, on Tonight and in the printed plan, and "Fill from plan" writes them into the observing log.
+- Targets: clicking a curve on the visibility plot highlights the target in the list; clicking its name opens it.
+- Legacy DR11, DR10 and DR9 can be chosen for the image.
+- The flux-standard warning names the setup and shows only on nights that use it.
+- Red night mode and `--no-browser` are removed.
+
 ## 0.10.0
 
 First public release.

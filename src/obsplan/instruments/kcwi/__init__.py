@@ -102,10 +102,44 @@ def normalize_recipe(params: dict) -> dict:
     return p
 
 
+def recipe_steps(params: dict) -> list[dict]:
+    """The steps of a step-by-step preset, cleaned up; ``[]`` for a preset described by a block and a sky pattern.
+
+    A step is one stop in the sequence at a pointing: ``label``, ``kind`` ("science" or "sky"), and for each arm a
+    number of exposures and their length (``blue_n`` x ``blue_s``, ``red_n`` x ``red_s``; 0 means the arm takes nothing).
+    """
+    def num(s, k):
+        try:
+            return max(float(s.get(k) or 0), 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+    out = []
+    for i, s in enumerate((params or {}).get("steps") or []):
+        if not isinstance(s, dict):
+            continue
+        kind = "sky" if s.get("kind") == "sky" else "science"
+        st = dict(label=str(s.get("label") or "").strip() or ("Sky" if kind == "sky" else f"Step {i + 1}"), kind=kind,
+                  blue_n=int(num(s, "blue_n")), blue_s=num(s, "blue_s"), red_n=int(num(s, "red_n")), red_s=num(s, "red_s"))
+        for arm in ("blue", "red"):                      # "1 x 0 s" and "0 x 60 s" both mean: nothing on this arm
+            if not st[f"{arm}_n"] or not st[f"{arm}_s"]:
+                st[f"{arm}_n"], st[f"{arm}_s"] = 0, 0.0
+        out.append(st)
+    return out
+
+
+def _arm_text(n: int, t: float) -> str:
+    return "" if not n else f"{t:g} s" if n == 1 else f"{n} × {t:g} s"
+
+
 def exposure_summary(params: dict, repeats: int | None = None) -> str:
-    """e.g. ``3 × [blue 990 s + red 3×300 s], sky between (1×990 s)``."""
+    """e.g. ``3 × [blue 990 s + red 3×300 s], sky between (1×990 s)``; for a step-by-step preset, ``6 steps + 4 sky``."""
     p = normalize_recipe(params)
     R = int(repeats if repeats not in (None, "") else (p.get("repeats") or 1))
+    steps = recipe_steps(p)
+    if steps:
+        nsky = sum(s["kind"] == "sky" for s in steps)
+        txt = f"{len(steps) - nsky} step{'s' if len(steps) - nsky != 1 else ''}" + (f" + {nsky} sky" if nsky else "")
+        return f"{R} × [{txt}]" if R != 1 else txt
     n, tb = int(p.get("n_exp") or 0), float(p.get("exptime_s") or 0)
     if not n or not tb:
         return ""
@@ -268,6 +302,7 @@ class KCWI:
 
     normalize_recipe = staticmethod(normalize_recipe)
     exposure_summary = staticmethod(exposure_summary)
+    recipe_steps = staticmethod(recipe_steps)
     sky_patterns = SKY_PATTERNS
 
     def estimate(self, recipe: dict, config=None, repeats: int | None = None) -> dict:
@@ -308,6 +343,14 @@ class KCWI:
         slew = float(oh.get("slew_s", 0))
         acq_default = float(oh["acquisition_s"]) + max(0.0, slew - last_ro)
         acq = float(r.get("acquisition_s") if r.get("acquisition_s") not in (None, "") else acq_default)
+        steps = recipe_steps(r)
+        if steps:
+            return self._estimate_steps(steps, R, has_blue, has_red, rob, ror, acq, offset_s, float(r.get("extra_s", 0) or 0),
+                                        dict(readout_blue_s=rob, readout_red_s=ror, offset_s=offset_s, acquisition_s=acq,
+                                             acquisition_default_s=acq_default, acquisition_keck_s=float(oh["acquisition_s"]),
+                                             slew_s=slew, slew_hidden_s=min(slew, last_ro), readout_blue_mode=ro["blue_mode"],
+                                             readout_red_mode=ro["red_mode"], overheads_url=self.definition.get("overheads_url"),
+                                             overheads_verified=bool(oh.get("verified"))))
         simple = r.get("overhead_s") not in (None, "")
         # one exposure block
         b_open = n * tb if has_blue else 0.0
@@ -352,6 +395,48 @@ class KCWI:
                              slew_s=slew, slew_hidden_s=min(slew, last_ro), readout_blue_mode=ro["blue_mode"],
                              readout_red_mode=ro["red_mode"], overheads_url=self.definition.get("overheads_url"),
                              overheads_verified=bool(oh.get("verified"))),
+        )
+
+    @staticmethod
+    def _estimate_steps(steps, R, has_blue, has_red, rob, ror, acq, offset_s, extra, assumptions) -> dict:
+        """Time for a step-by-step preset.  The arms expose together, so a step lasts as long as its longer arm
+        (exposures plus a readout each).  Consecutive sky steps are one visit to the sky position: an offset there
+        and one back.  ``R`` repeats the whole list."""
+        rows, visits, prev = [], 0, None
+        tot = dict(sci_open=0.0, sky_open=0.0, readout=0.0, blue=0.0, red=0.0, sky_blue=0.0, sky_red=0.0)
+        for s in steps:
+            bn, rn = (s["blue_n"] if has_blue else 0), (s["red_n"] if has_red else 0)
+            b_open, r_open = bn * s["blue_s"], rn * s["red_s"]
+            t = max(bn * (s["blue_s"] + rob), rn * (s["red_s"] + ror))
+            opened = max(b_open, r_open)
+            sky = s["kind"] == "sky"
+            rows.append(dict(label=s["label"], kind=s["kind"], blue=_arm_text(bn, s["blue_s"]), red=_arm_text(rn, s["red_s"]),
+                             s=round(t, 1)))
+            tot["sky_open" if sky else "sci_open"] += opened
+            tot["readout"] += t - opened
+            tot["sky_blue" if sky else "blue"] += b_open
+            tot["sky_red" if sky else "red"] += r_open
+            if sky and prev != "sky":
+                visits += 1
+            prev = s["kind"]
+        one = sum(x["s"] for x in rows)
+        offsets = R * visits * 2 * offset_s
+        total = acq + R * one + offsets + extra
+        parts = [("exposures", R * tot["sci_open"]), ("readout", R * tot["readout"]), ("sky", R * tot["sky_open"]),
+                 ("offsets to sky", offsets), ("acquisition", acq), ("extra", extra)]
+        return dict(
+            parts=[dict(label=k, s=round(v, 1)) for k, v in parts if v > 0.05],
+            total_s=round(total, 1), steps=rows, steps_s=round(one, 1),
+            repeats=R, sky_visits=R * visits, sequence=["sky" if s["kind"] == "sky" else "block" for s in steps] * R,
+            block_s=round(one, 1), sky_visit_s=0.0,
+            breakdown=dict(acquisition_s=acq, science_elapsed_s=R * (one - sum(x["s"] for x in rows if x["kind"] == "sky")),
+                           sky_elapsed_s=R * sum(x["s"] for x in rows if x["kind"] == "sky"), offsets_s=offsets,
+                           overhead_s=0.0, extra_s=extra),
+            overhead_total_s=round(total - R * (tot["sci_open"] + tot["sky_open"]), 1),
+            detailed_overhead_s=round(tot["readout"], 1),
+            integration=dict(blue_s=R * tot["blue"], red_s=R * tot["red"], sky_blue_s=R * tot["sky_blue"], sky_red_s=R * tot["sky_red"]),
+            arms=dict(blue_elapsed_s=0.0, red_elapsed_s=0.0),
+            assumptions=assumptions,
         )
 
     # ------------------------------------------------------------ calibrations / standards

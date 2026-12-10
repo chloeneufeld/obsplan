@@ -13,7 +13,41 @@
         <div class="row"><input x-model="cur.name" @change="save()" style="font-weight:600;width:280px"><span class="grow"></span>
           <label class="inline">estimate with <select x-model.number="cfgId" @change="estimate()"><template x-for="c in configs"><option :value="c.id" x-text="c.name" :selected="c.id===cfgId"></option></template></select></label>
           <button class="sm danger" @click="remove()">Delete</button></div>
-        <div style="max-width:680px" @change="save()">
+        <div class="row" style="margin-top:12px">
+          <span class="seg"><button :class="!stepMode() && 'on'" @click="toPattern()">Block and sky pattern</button><button :class="stepMode() && 'on'" @click="toSteps()">Step by step</button></span>
+          <span class="small faint" x-text="stepMode() ? 'Every stop at the pointing, in order, each with its own exposures.' : 'One exposure block, repeated, with sky visits placed around it.'"></span></div>
+        <div style="max-width:760px" @change="save()" x-show="stepMode()">
+          <table class="t steps" style="margin-top:10px">
+            <thead><tr><th class="num">Step</th><th>Observation</th><th>Type</th><th>Blue</th><th>Red</th><th class="num">Block time</th><th></th></tr></thead>
+            <tbody>
+              <template x-for="(s,i) in (cur.params.steps || [])" :key="i"><tr>
+                <td class="num muted" x-text="i+1"></td>
+                <td><input x-model="s.label" :placeholder="s.kind==='sky' ? 'Sky' : 'Step ' + (i+1)"></td>
+                <td><select x-model="s.kind"><option value="science">science</option><option value="sky">sky</option></select></td>
+                <td class="nx"><input type="number" min="0" x-model.number="s.blue_n" title="Number of blue exposures (0: none)"><span>×</span><input type="number" min="0" x-model.number="s.blue_s" title="Length of each, in seconds"><span class="u">s</span></td>
+                <td class="nx"><input type="number" min="0" x-model.number="s.red_n" title="Number of red exposures (0: none)"><span>×</span><input type="number" min="0" x-model.number="s.red_s" title="Length of each, in seconds"><span class="u">s</span></td>
+                <td class="num" x-text="est && est.steps && est.steps[i] ? (est.steps[i].s/60).toFixed(1) + ' min' : ''"></td>
+                <td class="num" style="white-space:nowrap"><button class="sm ghost" @click="moveStep(i,-1)" :disabled="i===0" title="Move up">↑</button><button class="sm ghost" @click="moveStep(i,1)" :disabled="i===cur.params.steps.length-1" title="Move down">↓</button><button class="sm ghost" @click="copyStep(i)" title="Duplicate this step">⧉</button><button class="sm ghost" @click="delStep(i)" title="Remove">✕</button></td>
+              </tr></template>
+            </tbody>
+            <tfoot x-show="est && est.steps">
+              <tr><td></td><td colspan="4" class="muted">Steps</td><td class="num" x-text="est && est.steps_s != null ? (est.steps_s/60).toFixed(1) + ' min' : ''"></td><td></td></tr>
+              <tr><td></td><td colspan="4" class="muted" x-text="est ? `Acquisition, and ${est.sky_visits} trip${est.sky_visits===1?'':'s'} to the sky position and back` : ''"></td><td class="num" x-text="est && est.steps_s != null ? ((est.total_s - est.steps_s * est.repeats)/60).toFixed(1) + ' min' : ''"></td><td></td></tr>
+              <tr><td></td><td colspan="4"><b>Total at the pointing</b><span class="faint" x-show="est && est.repeats > 1" x-text="est ? ` (the list ${est.repeats} times)` : ''"></span></td><td class="num"><b x-text="est ? (est.total_s/60).toFixed(1) + ' min' : ''"></b></td><td></td></tr>
+            </tfoot>
+          </table>
+          <div class="row" style="margin-top:8px"><button class="sm" @click="addStep('science')">+ Step</button><button class="sm" @click="addStep('sky')">+ Sky step</button>
+            <span class="small faint">Block time is the longer arm, exposures plus a readout each. Sky steps are taken at the pointing's linked sky pointing.</span></div>
+          <div class="grid4" style="margin-top:12px">
+            <label class="f">Repeat the whole list<input type="number" min="1" x-model.number="cur.params.repeats" placeholder="1"></label>
+            <label class="f">Acquisition (min)<input type="number" min="0" step="0.5" :value="cur.params.acquisition_s != null && cur.params.acquisition_s !== '' ? +(cur.params.acquisition_s/60).toFixed(2) : ''"
+              :placeholder="est ? (est.assumptions.acquisition_default_s/60).toFixed(1) : ''" @change="cur.params.acquisition_s = $event.target.value === '' ? null : +$event.target.value * 60"></label>
+            <label class="f">Offset to sky (s)<input type="number" min="0" x-model.number="cur.params.offset_s" :placeholder="est && est.assumptions.offset_s"></label>
+            <span></span>
+          </div>
+          <div class="small faint" style="margin-top:4px" x-show="est" x-text="est ? `Readout per exposure with this setup: blue ${est.assumptions.readout_blue_s} s, red ${est.assumptions.readout_red_s} s (set the readout mode and binning on the setup).` : ''"></div>
+        </div>
+        <div style="max-width:680px" @change="save()" x-show="!stepMode()">
           <h3 style="margin:14px 0 6px">Exposure block <span class="faint small">blue and red are taken together</span></h3>
           <div class="grid4">
             <label class="f">Blue exposures<input type="number" min="0" x-model.number="cur.params.n_exp"></label>
@@ -58,10 +92,10 @@
         <template x-if="est"><div style="margin-top:14px;max-width:680px">
           <hr class="sep">
           <div class="muted small">Sequence</div>
-          <div class="seqview"><template x-for="(st,i) in est.sequence"><span :class="st" x-text="st==='block' ? `Block ${est.sequence.slice(0,i+1).filter(x=>x==='block').length}` : 'Sky'"></span></template></div>
+          <div class="seqview"><template x-for="(st,i) in est.sequence"><span :class="st" x-text="est.steps ? est.steps[i % est.steps.length].label : st==='block' ? `Block ${est.sequence.slice(0,i+1).filter(x=>x==='block').length}` : 'Sky'"></span></template></div>
           <div class="grid3" style="margin-top:10px">
             <div><div class="muted small">Science integration</div><div class="big" x-text="intText()"></div></div>
-            <div><div class="muted small">One block</div><div class="big" x-text="`${(est.block_s/60).toFixed(1)} min`"></div></div>
+            <div><div class="muted small" x-text="est.steps ? 'One pass through the list' : 'One block'"></div><div class="big" x-text="`${(est.block_s/60).toFixed(1)} min`"></div></div>
             <div><div class="muted small">Total observing time</div><div class="big" x-text="`${(est.total_s/60).toFixed(1)} min`"></div></div>
           </div>
           <div class="bar" style="margin-top:10px;height:14px">
@@ -70,8 +104,8 @@
           <div class="small muted" style="margin-top:6px" x-show="est.parts" x-text="est.parts ? 'Made of: ' + est.parts.map(p => `${p.label} ${(p.s/60).toFixed(1)}`).join(' + ') + ' min' : ''"></div>
         </div></template>
         <details class="advanced" style="margin-top:14px;max-width:680px">
-          <summary>Advanced</summary>
-          <div class="small muted" style="margin:6px 0">Leave “Per block” empty to use the readout times below instead.</div>
+          <summary>Readout times and extra time</summary>
+          <div class="small muted" style="margin:6px 0" x-show="!stepMode()">Leave “Per block” empty to use the readout times below instead.</div>
           <div class="grid3" @change="save()">
             <label class="f">Blue readout (s)<input type="number" min="0" x-model.number="cur.params.readout_blue_s" :placeholder="est && est.assumptions.readout_blue_s"></label>
             <label class="f">Red readout (s)<input type="number" min="0" x-model.number="cur.params.readout_red_s" :placeholder="est && est.assumptions.readout_red_s"></label>

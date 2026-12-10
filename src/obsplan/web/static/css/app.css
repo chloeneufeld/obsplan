@@ -195,6 +195,20 @@ details.fold.flush { margin-top: 0; }
 .tree .t.on { box-shadow: inset 2px 0 0 var(--accent); }
 .tree { margin-top: 2px; }
 
+details.advanced > summary { font-weight: 600; }
+details.advanced[open] > summary { color: var(--text); margin-bottom: 4px; }
+/* the steps of a step-by-step exposure preset */
+table.steps th { position: static; }
+table.steps td { padding: 5px 8px; }
+table.steps td.num { white-space: nowrap; }
+table.steps td > input:not([type=number]) { width: 100%; min-width: 110px; }
+table.steps td.nx { white-space: nowrap; color: var(--faint); }
+table.steps td.nx input { width: 62px; margin: 0 4px; }
+table.steps td.nx input:first-child { width: 48px; margin-left: 0; }
+table.steps tfoot td { border-bottom: 0; padding-top: 6px; }
+table.steps.ro td, table.steps.ro th { padding: 3px 6px; font-size: 12px; }
+table.steps.ro tr.sky td { color: var(--muted); }
+
 /* overview */
 a.stat-link { color: inherit; text-decoration: none; border-radius: 8px; padding: 4px 6px; margin: -4px -6px; }
 a.stat-link:hover { background: var(--shade); }

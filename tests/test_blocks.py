@@ -111,3 +111,22 @@ def test_log_setups_from_configurations(project):
     seps = [x["target"] for x in rows if x["kind"] == "separator"]
     assert seps == ["BL 4550 / RL 7150 (medium)", "BM 4800 (small)"]
     assert [x["blue_grating"] for x in default_setups(project, rid, n["id"])] == ["BL", "BM"]
+
+
+def test_night_log_follows_a_step_by_step_preset(project):
+    from obsplan.project.nightlog import rows_from_plan
+    rid = project.create_run("steps")["id"]
+    n = project.add_night(rid, "2027-03-09")
+    steps = [dict(label="Sky 1", kind="sky", blue_n=1, blue_s=360, red_n=2, red_s=150),
+             dict(label="Short", kind="science", blue_n=2, blue_s=10, red_n=0, red_s=0),
+             dict(label="Deep 1", kind="science", blue_n=1, blue_s=660, red_n=2, red_s=300)]
+    rec = project.add_recipe(rid, "core", dict(steps=steps))
+    t = project.add_target(rid, "X", ra=183.91, dec=36.33)
+    pt = project.add_pointing(t["id"], pa=0, recipe_id=rec["id"])
+    b = project.add_block(rid, pointing_id=pt["id"], night_id=n["id"], start_utc="2027-03-10T10:00:00Z")
+    assert b["exposure_summary"] == "2 steps + 1 sky" and [s["label"] for s in b["estimate"]["steps"]] == ["Sky 1", "Short", "Deep 1"]
+    assert b["duration_s"] == b["estimate"]["total_s"]
+    rows = [x for x in rows_from_plan(project, rid, n["id"]) if (x.get("target") or "").startswith(pt["name"])]
+    assert [(x["target"], x["obs_type"], x["b_notes"]) for x in rows] == [
+        (pt["name"] + "_sky", "sky", "Sky 1"), (pt["name"], "sci", "Short"), (pt["name"], "sci", ""), (pt["name"], "sci", "Deep 1")]
+    assert rows[1]["r_exptime"] == "" and float(rows[3]["r_exptime"]) == 300 and "2 red" in rows[3]["r_notes"]

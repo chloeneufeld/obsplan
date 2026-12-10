@@ -45,10 +45,14 @@
               <tr x-show="b.ra!=null"><td>RA, Dec</td><td class="mono" x-text="`${OP.fmtRA(b.ra, 2)}  ${OP.fmtDec(b.dec, 1)}`"></td></tr>
               <tr x-show="b.pa!=null"><td>PA (rotdest)</td><td class="mono" x-text="`${OP.fmtNum(b.pa,1)}°` + (b.rotdest!=null && Math.abs(b.rotdest-b.pa)>0.05 ? ` (rotdest ${OP.fmtNum(b.rotdest,1)}°)` : '')"></td></tr>
               <tr x-show="b.configuration_name"><td>Setup</td><td x-text="b.configuration_name"></td></tr>
-              <tr x-show="b.exposure_summary || b.recipe_name"><td>Exposures</td><td x-text="b.exposure_summary || b.recipe_name"></td></tr>
+              <tr x-show="b.exposure_summary || b.recipe_name"><td>Exposures</td><td x-text="b.estimate && b.estimate.steps ? `${b.recipe_name}: ${b.exposure_summary}` : (b.exposure_summary || b.recipe_name)"></td></tr>
               <tr><td>Planned</td><td x-text="`${OP.t(b.start_utc)}–${OP.t(b.end_utc)}` + (OP.timeState().mode!=='utc' ? `  ·  ${OP.t(b.start_utc,{zone:'UTC'})}–${OP.t(b.end_utc,{zone:'UTC'})} UT` : '')"></td></tr>
               <tr x-show="b.notes"><td>Notes</td><td x-text="b.notes"></td></tr>
             </table>
+            <template x-if="b.estimate && b.estimate.steps"><table class="t steps ro" style="margin-top:6px">
+              <thead><tr><th>Step</th><th>Blue</th><th>Red</th><th class="num">min</th></tr></thead>
+              <template x-for="(s,i) in b.estimate.steps" :key="i"><tr :class="s.kind"><td x-text="`${i+1}. ${s.label}`"></td><td x-text="s.blue || '—'"></td><td x-text="s.red || '—'"></td><td class="num" x-text="(s.s/60).toFixed(1)"></td></tr></template>
+            </table></template>
             <div class="row" style="margin-top:6px">
               <a class="btn sm" x-show="b.target_id" :href="`/api/targets/${b.target_id}/chart.png`" target="_blank">Finding chart</a>
               <a class="btn sm" x-show="b.ra!=null" :href="OP.legacyUrl(b.ra, b.dec, { marks: [[b.ra, b.dec]] })" target="_blank" rel="noopener">Open in Legacy ↗</a>

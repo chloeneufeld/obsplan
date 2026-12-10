@@ -100,3 +100,23 @@ def test_two_back_to_back_exposures_overheads(k):
     # 2x2 binning reads out in 53 s, so part of the slew shows
     e2 = k.estimate(dict(n_exp=2, exptime_s=600), KCWIConfig(slicer="medium", blue_grating="BM", blue_cwave=4950, binning="2x2"))
     assert e2["total_s"] == pytest.approx(1200 + 2 * 53 + 120 + (120 - 53))
+
+
+def test_step_by_step_preset(k):
+    """A preset can list every stop at the pointing; each step lasts as long as its longer arm."""
+    cfg = dict(slicer="medium", blue_grating="BL", blue_cwave=4500, red_grating="RL", red_cwave=7150)
+    S = lambda label, kind, bn, bs, rn, rs: dict(label=label, kind=kind, blue_n=bn, blue_s=bs, red_n=rn, red_s=rs)
+    steps = [S("Sky 1", "sky", 1, 360, 2, 150), S("Short", "science", 2, 10, 0, 0), S("Deep 1", "science", 1, 660, 2, 300),
+             S("Sky 2", "sky", 1, 360, 2, 150), S("Sky 2b", "sky", 1, 60, 1, 60)]
+    e = k.estimate(dict(steps=steps, readout_blue_s=54, readout_red_s=40, acquisition_s=120, offset_s=60), cfg)
+    assert [r["s"] for r in e["steps"]] == [414, 128, 714, 414, 114]          # blue 360+54; 2×(10+54); 660+54; ...
+    assert e["steps"][1]["red"] == "" and e["steps"][2]["red"] == "2 × 300 s" and e["steps"][0]["blue"] == "360 s"
+    assert e["sky_visits"] == 2                                               # Sky 2 and Sky 2b are one trip
+    assert e["total_s"] == 120 + sum(r["s"] for r in e["steps"]) + 2 * 2 * 60
+    assert e["integration"] == dict(blue_s=680, red_s=600, sky_blue_s=780, sky_red_s=660)
+    assert e["sequence"] == ["sky", "block", "block", "sky", "sky"] and k.exposure_summary(dict(steps=steps)) == "2 steps + 3 sky"
+    twice = k.estimate(dict(steps=steps, readout_blue_s=54, readout_red_s=40, acquisition_s=120, offset_s=60), cfg, repeats=2)
+    assert twice["total_s"] == 120 + 2 * (e["total_s"] - 120)
+    assert "steps" not in k.estimate(dict(n_exp=3, exptime_s=1200, steps=[]), cfg)          # an empty list is a normal preset
+    blue_only = k.estimate(dict(steps=steps, readout_blue_s=54), dict(slicer="medium", blue_grating="BL", blue_cwave=4500))
+    assert blue_only["steps"][2]["red"] == "" and blue_only["integration"]["red_s"] == 0
