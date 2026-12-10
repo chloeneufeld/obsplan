@@ -38,7 +38,7 @@ def validate_blocks(blocks: list[dict], window: dict, site, constraints: Constra
             gap = (s - Time(prev["end_utc"])).to_value(u.s)
             if gap < oh["configuration_change_s"]:
                 issues.append(dict(level="warning", code="config_change",
-                                   message=f"configuration changes from {prev.get('configuration_name')} with "
+                                   message=f"setup changes from {prev.get('configuration_name')} with "
                                            f"{gap / 60:.0f} min slack (estimate {oh['configuration_change_s'] / 60:.0f} min)"))
         if b.get("ra") is not None and b["kind"] in ("science", "sky", "standard"):
             c = constraints.merged(b.get("target_constraints") or {})
@@ -57,10 +57,12 @@ def validate_blocks(blocks: list[dict], window: dict, site, constraints: Constra
         prev = b
     night_issues = []
     for cid, ok in (standards_needed or {}).items():
-        if not ok:
-            names = {b.get("configuration_name") for b in placed if b.get("effective_configuration_id") == cid}
+        # reported only on the nights that use the setup, so the message can always name it
+        names = sorted({b.get("configuration_name") or f"setup {cid}" for b in placed
+                        if b["kind"] == "science" and b.get("effective_configuration_id") == cid})
+        if not ok and names:
             night_issues.append(dict(level="warning", code="no_standard",
-                                     message=f"no flux standard scheduled in the run for configuration {', '.join(n for n in names if n) or cid}"))
+                                     message=f"No flux standard is scheduled on any night for the setup {', '.join(names)}"))
     used = sum(b["duration_s"] for b in placed) / 3600
     alloc = float(window.get("allocation_hours") or window["hours"])
     if used > alloc + 1e-6:

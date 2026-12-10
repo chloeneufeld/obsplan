@@ -77,7 +77,7 @@
           <div class="ptrow" :class="selP && selP.id===p.id && 'on'" @click="selectPointing(p)">
             <span class="dot" :style="`background:${p.role==='sky' ? OP.css('--sky') : OP.color(selT.color)}`"></span>
             <span class="grow" x-text="p.name"></span>
-            <span class="pill warn" x-show="fieldDiffers(p).length" :title="'Own ' + fieldDiffers(p).join(', ')">own setup</span>
+            <span class="pill warn" x-show="fieldDiffers(p).length" :title="'Differs from the target\'s other pointings in: ' + fieldDiffers(p).join(', ')">differs</span>
             <span class="pill" x-show="p.role!=='science'" x-text="p.role"></span>
             <span class="faint small" x-show="p.locked" title="Position locked">locked</span>
             <span class="faint small num" x-text="Math.round(p.pa)+'°'" title="Position angle"></span>
@@ -244,7 +244,8 @@
           <template x-if="selP.role!=='sky'"><section class="part">
             <div class="part-h"><h3>Time</h3><span class="small" x-text="ptEst ? OP.fmtDur(ptEst.total_s) + ' on sky' : ''"></span></div>
             <details class="fold flush" :open="fieldDiffers(selP).length > 0">
-              <summary>Own setup <span class="pill warn" x-show="fieldDiffers(selP).length" x-text="fieldDiffers(selP).join(', ')"></span><span class="faint small" x-show="!fieldDiffers(selP).length">same as the target</span></summary>
+              <summary><span x-show="!fieldDiffers(selP).length">Same setup and exposures as the target's other pointings</span>
+                <span x-show="fieldDiffers(selP).length">Differs from the target's other pointings in: <span class="warn" x-text="fieldDiffers(selP).join(', ')"></span></span></summary>
               <div class="grid2">
                 <label class="f span2">Instrument setup<select x-model.number="selP.configuration_id" @change="saveSetup({configuration_id: selP.configuration_id})">
                   <template x-for="c in configs" :key="c.id"><option :value="c.id" x-text="c.name" :selected="c.id===selP.configuration_id"></option></template></select></label>
@@ -253,7 +254,7 @@
                 <label class="f">Blocks<input type="number" min="1" :value="selP.repeats ?? ''" :placeholder="ptPreset() ? (ptPreset().params.repeats || 1) : 1"
                   @change="saveSetup({repeats: $event.target.value === '' ? null : Math.max(1, +$event.target.value)})"></label>
               </div>
-              <button class="sm" style="margin-top:8px" x-show="fieldDiffers(selP).length" @click="matchTarget(selP)">Use the target's setup</button>
+              <button class="sm" style="margin-top:8px" x-show="fieldDiffers(selP).length" @click="matchTarget(selP)">Make it match the others</button>
             </details>
           </section></template>
 

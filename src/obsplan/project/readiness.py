@@ -66,5 +66,5 @@ def planning_reminders(p, run_id) -> list[dict]:
         if v["scheduled_h"] > v["allocated_h"] + 0.01:
             add(f"Night {i} is over its time by {v['scheduled_h'] - v['allocated_h']:.1f} h", L("schedule", night=n["id"]))
         if any(x["code"] == "no_standard" for x in v["night"]):
-            add(f"Night {i}: no flux standard for a configuration you use", L("schedule", night=n["id"]), level="info")
+            add(f"Night {i}: no flux standard for a setup you use", L("schedule", night=n["id"]), level="info")
     return out

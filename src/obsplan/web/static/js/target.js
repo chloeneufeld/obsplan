@@ -188,8 +188,8 @@ function targetPage() {
     // a pointing that doesn't follow the rest of its target (its own setup, exposures or number of blocks)
     modeOf(list, f) { const c = new Map(); list.forEach((x) => c.set(f(x), (c.get(f(x)) || 0) + 1)); let best, n = -1; c.forEach((v, k) => { if (v > n) { n = v; best = k; } }); return best; },
     diffKeys() {
-      return [["setup", "configuration_id", (x) => x.configuration_id || this.defaultCfgId()],
-              ["exposures", "recipe_id", (x) => x.recipe_id || this.defaultRecId()], ["blocks", "repeats", (x) => x.repeats ?? null]];
+      return [["instrument setup", "configuration_id", (x) => x.configuration_id || this.defaultCfgId()],
+              ["exposure preset", "recipe_id", (x) => x.recipe_id || this.defaultRecId()], ["number of blocks", "repeats", (x) => x.repeats ?? null]];
     },
     fieldDiffers(p) {
       const sci = this.sciFields(); if (!p || p.role === "sky" || sci.length < 2) return [];

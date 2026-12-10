@@ -631,7 +631,7 @@ class Project(ExecutionMixin):
             chain = {x.id for x in allc if root(x) == root(c)}
             others = [x for x in allc if x.id not in chain and x.is_current and not x.deleted]
             if not others:
-                raise ValidationError("A run needs at least one configuration; create another before deleting this one")
+                raise ValidationError("A run needs at least one setup; create another before deleting this one")
             rep = by_id.get(replacement_id) if replacement_id else None
             if rep is None or rep.id in chain:
                 rep = next((x for x in others if x.is_default), others[0])
