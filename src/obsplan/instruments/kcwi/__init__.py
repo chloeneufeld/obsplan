@@ -183,33 +183,6 @@ class KCWI:
                                    instrument="kcwi", definition_version=self.version,
                                    pa_convention_verified=g["pa_convention_verified"]))
 
-    def transition_s(self, a, b) -> float:
-        """Time to change from configuration ``a`` to ``b`` (0 if identical), from Keck's overheads page.
-        Mechanisms move together, so the slowest change sets the time."""
-        if a is None or b is None:
-            return 0.0
-        ca, cb = _cfg(a), _cfg(b)
-        t = self.definition["overheads_estimate"].get("transitions", {})
-        cost = 0.0
-        if ca.slicer != cb.slicer:
-            st = t.get("slicer_stations", ["small", "medium", "fpc", "large"])
-            try:
-                steps = abs(st.index(ca.slicer) - st.index(cb.slicer))
-            except ValueError:
-                steps = 1
-            cost = max(cost, steps * t.get("slicer_station_s", 60))
-        if ca.blue_grating != cb.blue_grating or ca.nas != cb.nas:
-            cost = max(cost, t.get("blue_grating_s", 300))
-        elif (ca.blue_cwave or 0) != (cb.blue_cwave or 0):
-            cost = max(cost, t.get("blue_cwave_s", 90))
-        if ca.red_grating != cb.red_grating:
-            cost = max(cost, t.get("red_grating_s", 120))
-        elif (ca.red_cwave or 0) != (cb.red_cwave or 0):
-            cost = max(cost, t.get("red_cwave_s", 30))
-        if ca.binning != cb.binning:
-            cost = max(cost, t.get("binning_s", 60))
-        return float(cost)
-
     def pwave(self, config, arm: str = "blue"):
         """Peak (grating) wavelength for the night log: the configuration's own value, else the grating's
         known offset from the central wavelength (BL: 300 A below), else None (unknown)."""

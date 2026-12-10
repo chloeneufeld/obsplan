@@ -1,4 +1,4 @@
-"""Pure astronomy functions (no database, no web): usable from notebooks."""
+"""Pure astronomy functions (no database, no web)."""
 from .coords import (parse_coord, format_ra, format_dec, offset_arcsec, apply_offset,
                      separation_arcsec, position_angle_deg)
 from .footprints import Footprint, rectangle_on_sky, tangent_to_sky, sky_to_tangent

@@ -97,14 +97,6 @@ def tok(t: Time) -> str:
     return f"[[t:{t.isot[:19]}Z]]"
 
 
-def render_times(text: str, site: Site | None = None, tz=None, label: bool = True) -> str:
-    z = resolve_tz(tz, site)
-    def rep(m):
-        d = dt.datetime.fromisoformat(m.group(1).replace("Z", "+00:00")).astimezone(z)
-        return d.strftime("%H:%M") + (" " + (d.tzname() or "") if label else "")
-    return _TOKEN.sub(rep, text)
-
-
 # ------------------------------------------------------------------ night
 @dataclass
 class NightTimes:
@@ -279,22 +271,6 @@ class VisibilityResult:
                 return t
         raise KeyError(name)
 
-    def summary(self, tz=None):
-        """A list of dicts (one per target) — handy as a DataFrame.
-
-        ``tz``: 'site' (default, HST for Keck), 'utc', 'local' (this computer) or an IANA name.
-        """
-        s = self.site
-        rows = []
-        for t in self.targets:
-            rows.append(dict(
-                name=t.name, usable_hours=round(t.usable_hours, 2),
-                best_airmass=round(t.best_airmass, 3) if np.isfinite(t.best_airmass) else None,
-                transit=local_str(t.transit, s, tz=tz) if t.transit is not None else None,
-                windows=", ".join(f"{local_str(i.start, s, tz=tz)}–{local_str(i.end, s, tz=tz)}" for i in t.intervals) or "—",
-                reasons="; ".join(render_times(r, s, tz, label=False) for r in t.reasons)))
-        return rows
-
     def to_dict(self) -> dict:
         s = self.site
         def fin(a, nd=3, cap=None):
@@ -320,48 +296,6 @@ class VisibilityResult:
             limits=dict(min_elevation_deg=s.min_elevation_deg, max_elevation_deg=s.max_elevation_deg,
                         zones=[dict(z) for z in s.pointing_limits], text=s.limit_text(),
                         guiding_warning_deg=s.guiding_warning_deg))
-
-    def plot(self, ax=None, names=None, show_moon=True, max_airmass=None, tz=None):
-        """airmass.org-style plot; ``tz`` as in :meth:`summary` (default: site time)."""
-        import matplotlib.pyplot as plt
-        import matplotlib.dates as mdates
-        s = self.site
-        tz = resolve_tz(tz, s)
-        x = [t.to_datetime(timezone=dt.timezone.utc).astimezone(tz).replace(tzinfo=None) for t in self.times]
-        if ax is None:
-            fig, ax = plt.subplots(figsize=(11, 6))
-        n = self.night
-        def lx(t):
-            return t.to_datetime(timezone=dt.timezone.utc).astimezone(tz).replace(tzinfo=None)
-        for (a, b), alpha in ((n.civil, 0.10), (n.nautical, 0.10), (n.astronomical, 0.10)):
-            ax.axvspan(x[0], lx(a), color="0.2", alpha=alpha, lw=0)
-            ax.axvspan(lx(b), x[-1], color="0.2", alpha=alpha, lw=0)
-        ma = max_airmass or self.constraints.max_airmass
-        ax.axhline(ma, color="0.5", ls="--", lw=0.8)
-        cmap = plt.get_cmap("tab20")
-        for k, t in enumerate(self.targets):
-            if names and t.name not in names:
-                continue
-            am = np.where(t.airmass < 4, t.airmass, np.nan)
-            (ln,) = ax.plot(x, am, lw=1.6, label=t.name, color=cmap(k % 20), ls="-" if k < 20 else "--")
-            if t.transit is not None and t.transit_airmass and t.transit_airmass < 3:
-                ax.annotate(t.name, (lx(t.transit), t.transit_airmass), color=ln.get_color(), fontsize=8,
-                            ha="center", va="bottom", xytext=(0, 3), textcoords="offset points")
-        if show_moon:
-            ax2 = ax.twinx()
-            ax2.plot(x, self.moon_alt, color="0.6", ls=":", lw=1, label="Moon alt")
-            ax2.set_ylim(0, 90)
-            ax2.set_ylabel(f"Moon altitude (deg) · illum {n.moon_illumination:.0%}", color="0.5")
-        ax.set_ylim(3.0, 1.0)
-        ax.set_ylabel("Airmass")
-        ax.set_xlim(x[0], x[-1])
-        ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M"))
-        zname = getattr(tz, "key", None) or str(tz)
-        ax.set_xlabel(f"Time ({zname}) — night of {self.date}")
-        ax.legend(fontsize=8, loc="upper left", bbox_to_anchor=(1.07, 1.0), frameon=False)
-        ax.grid(alpha=0.25)
-        return ax
-
 
 def _astropy_version():
     import astropy

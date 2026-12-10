@@ -57,8 +57,8 @@ def test_tonight_toggle_done_and_reopen(client):
     assert c.get(f"/runs/{rid}/tonight").status_code == 200
 
 
-def test_printable_night_plan(client, tmp_path):
-    from obsplan.exporters.nightplan import night_plan, write_night_plan
+def test_printable_night_plan(client):
+    from obsplan.exporters.nightplan import night_plan
     c, p, rid = client
     n = p.get_run(rid)["nights"][0]
     d = night_plan(p, rid, n["id"])
@@ -67,12 +67,10 @@ def test_printable_night_plan(client, tmp_path):
     assert sci["ra"] and sci["dec"].startswith(("+", "-")) and sci["exposures"]
     html = c.get(f"/runs/{rid}/print?night={n['id']}").text
     assert "Afternoon calibrations" in html and sci["label"] in html
-    out = write_night_plan(p, rid, n["id"], tmp_path / "plan.html", charts=False)
-    assert out.exists() and "Starlist" in out.read_text()
 
 
 def test_simple_preset_overhead():
-    from obsplan import get_instrument
+    from obsplan.instruments import get_instrument
     k = get_instrument("kcwi")
     cfg = dict(slicer="medium", blue_grating="BM", blue_cwave=4950, red_grating="RH2", red_cwave=6600)
     e = k.estimate(dict(n_exp=3, exptime_s=1200, n_sky=1, sky_exptime_s=600, overhead_s=900), cfg)
@@ -192,7 +190,7 @@ def test_survey_choice_and_galex_wcs(client):
 
 
 def test_pa_convention_marked_verified():
-    from obsplan import get_instrument
+    from obsplan.instruments import get_instrument
     d = get_instrument("kcwi").describe()
     assert d["geometry"]["pa_convention_verified"] is True
     orient = next(x for x in d["provenance"] if x["parameter"].startswith("Footprint orientation"))

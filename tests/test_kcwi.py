@@ -62,10 +62,7 @@ def test_standards_sampling_rules():
 def test_drp_names_and_aliases():
     assert S.drp_name("Feige 34") == "feige34"
     assert S.get_standard("Feige 34")["name"] == "feige34"
-    chk = {c["name"]: c for c in S.check_names(["l970-30", "hz43", "g191b2b"])}
-    assert chk["l970-30"]["rename_to"] == "wd1105m048"
-    assert not chk["hz43"]["has_reference"] and chk["hz43"]["rename_to"] is None
-    assert chk["g191b2b"]["has_reference"]
+    assert S.get_standard("l970-30")["name"] == "wd1105m048"            # starlist alias -> the name the DRP recognizes
 
 
 def test_recommend_ranks_usable_first(k):
@@ -81,19 +78,6 @@ def test_pa_conversions_round_trip(k):
     assert fp.meta["slice_axis_pa"] == 40 and fp.meta["rotdest"] == k.rotdest_for(40) and fp.pa == k.footprint_orientation(40)
 
 
-def test_transition_costs(k):
-    a = KCWIConfig(slicer="medium", blue_grating="BM", blue_cwave=4950)
-    assert k.transition_s(a, a) == 0
-    # Keck's estimated-overheads page: blue camera rotation ~90 s, blue grating 5 min, red grating 2 min,
-    # red camera ~30 s, slicer 60 s per station (S, M, FPC, L)
-    assert k.transition_s(a, KCWIConfig(slicer="medium", blue_grating="BM", blue_cwave=4500)) == 90
-    assert k.transition_s(a, KCWIConfig(slicer="medium", blue_grating="BL", blue_cwave=4500)) == 300
-    r = KCWIConfig(slicer="medium", blue_grating="BM", blue_cwave=4950, red_grating="RL", red_cwave=7150)
-    assert k.transition_s(r, KCWIConfig(slicer="medium", blue_grating="BM", blue_cwave=4950, red_grating="RL", red_cwave=7500)) == 30
-    assert k.transition_s(r, KCWIConfig(slicer="medium", blue_grating="BM", blue_cwave=4950, red_grating="RM1", red_cwave=7250)) == 120
-    assert k.transition_s(KCWIConfig(slicer="small"), KCWIConfig(slicer="large")) == 180
-
-
 def test_readouts_and_calibration_time(k):
     assert k.readouts(KCWIConfig(binning="2x2"))["blue_s"] == 53
     assert k.readouts(KCWIConfig(blue_readout="single_slow"))["blue_s"] == 337
@@ -102,29 +86,6 @@ def test_readouts_and_calibration_time(k):
     t = k.calibration_time(KCWIConfig(slicer="large", blue_grating="BL", blue_cwave=4550, red_grating=None))
     exp = 6 * 180 + (7 * 0 + 1 * 10 + 1 * 20 + 6 * 0.5 + 1 * 0.5 + 3 * 6) + (7 + 1 + 1 + 6 + 1 + 3) * 170
     assert t == pytest.approx(exp)
-
-
-def test_verify_pa_on_synthetic_cube(tmp_path):
-    """A cube whose slice axis is at PA 30 with ROTDEST=30 is consistent; ROTDEST=120 is a mismatch."""
-    import numpy as np
-    from astropy.io import fits
-    from obsplan.tools.verify_pa import compare
-    for rot, expect in ((30.0, "consistent"), (120.0, "MISMATCH")):
-        h = fits.Header()
-        t = np.radians(30.0)       # along-slice axis = pixel x; PA 30 E of N
-        s = 0.29 / 3600
-        # FITS intermediate x is +east: pixel x step -> (east, north) = s (sin t, cos t); keep sky parity (det < 0)
-        h["CTYPE1"], h["CTYPE2"], h["CTYPE3"] = "RA---TAN", "DEC--TAN", "AWAV"
-        h["CRVAL1"], h["CRVAL2"], h["CRVAL3"] = 150.0, 2.0, 4500.0
-        h["CRPIX1"], h["CRPIX2"], h["CRPIX3"] = 30, 12, 1
-        h["CD1_1"], h["CD2_1"] = s * np.sin(t), s * np.cos(t)
-        h["CD1_2"], h["CD2_2"] = s * np.cos(t), -s * np.sin(t)
-        h["CD3_3"] = 0.5
-        h["ROTDEST"] = rot
-        f = tmp_path / f"c{int(rot)}.fits"
-        fits.PrimaryHDU(np.zeros((5, 24, 60), np.float32), h).writeto(f)
-        r = compare([f])[0]
-        assert r["status"] == expect, r
 
 
 def test_two_back_to_back_exposures_overheads(k):

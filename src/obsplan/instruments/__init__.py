@@ -11,7 +11,3 @@ def get_instrument(key: str = "kcwi"):
         from .kcwi import KCWI
         return KCWI()
     raise KeyError(f"Unknown instrument {key!r} (available: kcwi)")
-
-
-def list_instruments() -> list[str]:
-    return ["kcwi"]

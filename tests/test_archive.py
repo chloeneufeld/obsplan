@@ -9,7 +9,7 @@ def _counts(data):
 
 
 def test_archive_round_trip_into_other_database(demo, tmp_path):
-    from obsplan import Project
+    from obsplan.project import Project
     p, rid, _ = demo
     data = p.export_run_archive(rid)
     assert data["format"] == "obsplan-run" and data["tables"]["targets"] and data["tables"]["pointings"]
@@ -123,16 +123,9 @@ def test_data_folder_choice(tmp_path, monkeypatch):
     assert s.data_dir_source == "OBSPLAN_DATA"
 
 
-def test_cli_data_dir_move(tmp_path, monkeypatch, capsys):
+def test_serve_data_option_remembers_the_folder(tmp_path, monkeypatch):
     from obsplan import cli, settings as S
     monkeypatch.delenv("OBSPLAN_DATA", raising=False)
     monkeypatch.setattr(S.settings, "home", tmp_path / "dot")
-    old, new = tmp_path / "old", tmp_path / "new"
-    S.settings.set_data_dir(old)
-    cli.main(["new-run", "Moved run"])
-    cli.main(["data-dir", str(new), "--move"])
-    assert S.settings.data_dir == new.resolve()
-    capsys.readouterr()
-    cli.main(["runs"])
-    assert "Moved run" in capsys.readouterr().out
-    assert (old / "obsplan.sqlite").exists()               # the original is left in place
+    cli._choose_data_dir(str(tmp_path / "mine"))
+    assert S.settings.configured and S.settings.data_dir == (tmp_path / "mine").resolve()

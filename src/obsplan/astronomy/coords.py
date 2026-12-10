@@ -95,7 +95,3 @@ def separation_arcsec(a: SkyCoord, b: SkyCoord) -> float:
 def position_angle_deg(a: SkyCoord, b: SkyCoord) -> float:
     """PA (deg E of N) of ``b`` as seen from ``a``, in [0, 360)."""
     return float(a.position_angle(b).to_value(u.deg)) % 360.0
-
-
-def normalize_pa(pa: float) -> float:
-    return float(np.mod(pa, 360.0))

@@ -32,9 +32,6 @@ class ExecutionMixin:
         am = float(airmass_from_alt(aa.alt.deg))
         return (round(am, 3) if np.isfinite(am) and am < 20 else None), round(float(aa.alt.deg), 2)
 
-    def _site_for(self, run_id):
-        return get_site(self.get_run(run_id)["observatory"])
-
     # ------------------------------------------------------------ block actions
 
     def finish_block(self, block_id, at_utc=None, status="done", note=None) -> dict:

@@ -11,13 +11,13 @@ os.environ["OBSPLAN_OFFLINE"] = "1"
 
 @pytest.fixture()
 def project(tmp_path):
-    from obsplan import Project
+    from obsplan.project import Project
     return Project(tmp_path / "test.sqlite")
 
 
 @pytest.fixture(scope="session")
 def demo(tmp_path_factory):
-    from obsplan import Project
+    from obsplan.project import Project
     from obsplan.examples import load_demo
     p = Project(tmp_path_factory.mktemp("demo") / "demo.sqlite")
     out = load_demo(p)

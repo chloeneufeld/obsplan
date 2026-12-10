@@ -3,15 +3,15 @@
 Where your data lives
 ---------------------
 * ``<data folder>/obsplan.sqlite`` holds every run; the data folder is yours to
-  choose (``obsplan data-dir PATH``, default ``~/obsplan-data``; see
+  choose (``obsplan serve --data PATH``, default ``~/obsplan-data``; see
   :mod:`obsplan.settings`).  It sits outside the installed package, so
   ``pip install -U``, deleting the source folder or clearing the browser cache
   never touches it.  The browser only remembers view preferences.
 * ``<data folder>/backups/`` (or ``$OBSPLAN_BACKUP_DIR``) receives, automatically:
 
   - ``runs/<run-name>.json`` — one readable, portable JSON file per run,
-    rewritten whenever the run changes; import it with ``obsplan import-run``
-    or *Settings → Import run* on any machine and any later obsplan version;
+    rewritten whenever the run changes; import it with *Settings → Import a run*
+    on any machine and any later obsplan version;
   - ``snapshots/obsplan-<timestamp>.sqlite`` — rolling copies of the whole
     database (the newest 20 plus one per day for 30 days);
   - ``deleted/`` — a JSON archive of every run just before it is deleted.

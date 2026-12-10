@@ -5,7 +5,7 @@ import pytest
 
 @pytest.fixture()
 def run(tmp_path):
-    from obsplan import Project
+    from obsplan.project import Project
     from obsplan.examples import load_demo
     p = Project(tmp_path / "x.sqlite")
     rid = load_demo(p)["run"]["id"]
@@ -35,7 +35,7 @@ def test_upgrade_real_v02_database(tmp_path):
     """The fixture was written by obsplan 0.2 itself."""
     import shutil
     from pathlib import Path
-    from obsplan import Project
+    from obsplan.project import Project
     from obsplan.project.db import make_engine, init_db
     src = Path(__file__).with_name("fixtures") / "db_v0_2.sqlite"
     db = tmp_path / "v02.sqlite"
@@ -54,7 +54,7 @@ def test_upgrade_real_v02_database(tmp_path):
 def test_upgrade_v01_style_database(tmp_path):
     import shutil
     from pathlib import Path
-    from obsplan import Project
+    from obsplan.project import Project
     db = tmp_path / "v01.sqlite"
     shutil.copy(Path(__file__).with_name("fixtures") / "db_v0_2.sqlite", db)
     from obsplan.project.db import make_engine

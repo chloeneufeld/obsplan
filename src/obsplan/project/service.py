@@ -1,15 +1,7 @@
-"""The Project API: one authoritative place where planning state changes.
+"""The Project service: the one place where planning state changes.
 
-Notebook, CLI and web app all go through this class, so every change is
-validated the same way and dependent results (durations, validation,
-readiness) are recomputed from current state rather than cached.
-
-    from obsplan import Project
-    p = Project()                                   # ~/.obsplan/obsplan.sqlite
-    run = p.create_run("KCWI 2027A", semester="2027A")
-    p.add_night(run["id"], "2027-03-09")
-    p.import_targets(run["id"], "targets.csv")
-    p.visibility(run["id"], "2027-03-09").plot()
+Every page goes through this class, so each change is validated the same way and dependent results
+(durations, validation, reminders) are recomputed from current state, never cached.
 """
 from __future__ import annotations
 
@@ -348,12 +340,6 @@ class Project(ExecutionMixin):
                     night=nt.to_dict(site))
 
     # ------------------------------------------------------------ groups
-    def add_group(self, run_id, name, kind="science", **fields) -> dict:
-        with self.session() as s:
-            g = TargetGroup(run_id=run_id, name=name, kind=kind, **{k: v for k, v in fields.items() if k in GROUP_F})
-            s.add(g)
-            s.flush()
-            return _ser(g, GROUP_F)
 
     def _group_id(self, s, run_id, name_or_id):
         if name_or_id is None:
@@ -1146,10 +1132,6 @@ class Project(ExecutionMixin):
             made.append(self.add_block(run_id, kind=p["role"], pointing_id=p["id"],
                                        recipe_id=recipe_id))      # None: follow the pointing's preset
         return made
-
-    def _first_recipe(self, run_id):
-        rs = self.list_recipes(run_id)
-        return rs[0]["id"] if rs else None
 
     def pack_night(self, run_id, night_id, order: list[int] | None = None, schedule_id=None, start_utc=None) -> list[dict]:
         """Place blocks back-to-back from the night start in ``order`` (locked blocks stay put)."""

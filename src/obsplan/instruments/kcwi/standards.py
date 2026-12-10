@@ -162,21 +162,6 @@ def recommend_standards(bands: dict, date: str | None = None, site="keck2", max_
     return rows[:limit] if limit else rows
 
 
-def check_names(names) -> list[dict]:
-    """Which starlist names will (not) be recognized by the DRP as standards.
-
-    ``rename_to`` is set when the star *is* in the DRP library but under
-    another name: the DRP only matches OBJECT against reference file names,
-    so the starlist entry must use ``rename_to``.
-    """
-    known, al = set(standard_names()), aliases()
-    out = []
-    for n in names:
-        k = drp_name(n)
-        out.append(dict(name=n, drp_name=k, has_reference=k in known, rename_to=al.get(k) if k not in known else None))
-    return out
-
-
 # ---------------------------------------------------------------------------- DRP quick-look plots
 _PLOTS = Path(__file__).parent / "data" / "stds_png"
 _DEFAULT_AXES = dict(w=640, h=480, x4000=131, x11000=576, left=80, right=576, top=58, bottom=427)

@@ -80,11 +80,6 @@ def observed_wavelength(rest: float, z: float) -> float:
     return float(rest) * (1.0 + float(z))
 
 
-def velocity_resolution(resolving_power: float) -> float:
-    """FWHM velocity resolution c/R (km/s)."""
-    return C_KMS / float(resolving_power)
-
-
 def observed_range(rest: float, z: float, dv_kms: float = 0.0) -> tuple[float, float]:
     """Observed wavelength span for a line at z with +/- dv (km/s) of kinematics."""
     w = observed_wavelength(rest, z)

@@ -8,16 +8,25 @@
       <div class="card" id="data">
         <div class="row"><h2 style="margin:0">Your data &amp; backups</h2><span class="grow"></span>
           <button class="btn sm" @click="backup()" :disabled="busy">Back up now</button></div>
-        <p class="small muted" style="margin:6px 0 8px">Runs, backups and exports live in your data folder. Each changed run is saved as a JSON file every few minutes, and the database is copied hourly.</div>
-        <div class="msg warning small" style="margin-top:6px" x-show="st.adopted_from"><span class="ic">!</span>
-          <span x-text="`Your existing runs were copied here from ${st.adopted_from}; the original was left in place.`"></span></div>
-        <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
-          {% if run %}<a class="btn sm" :href="`/api/runs/${OP.runId}/archive.json`">Download this run (JSON)</a>{% endif %}
+        <table class="t small" x-show="st.database">
+          <tr><td>Data folder</td><td class="mono" x-text="st.data_dir"></td><td class="faint" x-text="srcLabel(st.data_dir_source)"></td></tr>
+          <tr><td>Database</td><td class="mono" x-text="st.database"></td><td class="faint" x-text="mb(st.database_bytes)"></td></tr>
+          <tr><td>Backups</td><td class="mono" x-text="st.backups && st.backups.directory"></td><td></td></tr>
+          <tr><td>Last run archive</td><td x-text="when(st.backups && st.backups.last_run_export)"></td>
+            <td class="faint" x-text="st.backups ? st.backups.run_files.length + ' run file(s)' : ''"></td></tr>
+          <tr><td>Last snapshot</td><td x-text="when(st.backups && st.backups.last_snapshot)"></td>
+            <td class="faint" x-text="st.backups ? st.backups.snapshots.length + ' kept' : ''"></td></tr>
+        </table>
+        <div class="row" style="margin-top:10px">
+          {% if run %}<a class="btn sm" :href="`/api/runs/${OP.runId}/archive.json`">Download this run</a>{% endif %}
           <label class="btn sm">Import a run…<input type="file" accept=".json,application/json" hidden @change="importRun($event)"></label>
           <span class="small" :class="msgClass" x-text="msg"></span>
         </div>
-        <div class="small faint" style="margin-top:6px">A downloaded run file can be imported on any computer or later version (also <code>obsplan export-run</code> /
-          <code>obsplan import-run</code>). Deleted runs are archived to <code>backups/deleted/</code> first. Restore a whole snapshot with <code>obsplan restore</code>.</div>
+        <ul class="small muted" style="margin:10px 0 0;padding-left:18px;line-height:1.7">
+          <li>Each changed run is saved as a JSON file every 5 minutes; the database is copied hourly. A downloaded run file imports on any computer.</li>
+          <li>To move your data: stop obsplan, move the folder, then start with <code>obsplan serve --data NEW/PATH</code>.</li>
+          <li>To go back to a snapshot: stop obsplan and copy the file from <code>backups/snapshots</code> over <code>obsplan.sqlite</code>.</li>
+        </ul>
       </div>
       {% if run %}<div class="card">
         <h2>Default observing constraints (this run)</h2>
@@ -108,7 +117,7 @@ function settingsPage() {
       [this.d, this.meta, this.st] = await Promise.all([OP.instrument(this.run.instrument), OP.get("/api/meta"), OP.get("/api/storage")]);
       this.site = this.meta.sites.find(s => s.key === this.run.observatory);
     },
-    srcLabel(s) { return ({ config: "your choice", default: "default", OBSPLAN_DATA: "from OBSPLAN_DATA", "--data": "from --data" })[s] || s || ""; },
+    srcLabel(s) { return ({ config: "your choice", default: "default", OBSPLAN_DATA: "from OBSPLAN_DATA" })[s] || s || ""; },
     mb(b) { return b ? (b / 1e6).toFixed(1) + " MB" : ""; },
     when(iso) { return iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "not yet"; },
     say(m, cls) { this.msg = m; this.msgClass = cls || "faint"; },

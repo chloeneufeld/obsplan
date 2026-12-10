@@ -1,8 +1,7 @@
 """Local web app: FastAPI JSON API + server-rendered pages (Jinja2 + Alpine.js).
 
-The API routes are thin adapters over ``obsplan.project.Project``; every
-calculation lives in the Python library so it is equally usable from a
-notebook.  Binds to localhost by default; there is no telescope control.
+The API routes are thin adapters over ``obsplan.project.Project``.  Binds to
+localhost only; there is no telescope control.
 """
 from __future__ import annotations
 

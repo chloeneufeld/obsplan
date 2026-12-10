@@ -1,15 +1,10 @@
 """Printable night plan: everything needed at the telescope on paper (or as a PDF from the browser).
 
-The same template serves the web app (``/runs/<id>/print?night=<id>``) and
-``obsplan night-plan``, which writes one self-contained HTML file with the
-finding charts embedded; open it and print (or "Save as PDF").
+Served at ``/runs/<id>/print?night=<id>``.
 """
 from __future__ import annotations
 
-import base64
 import datetime as dt
-import io
-from pathlib import Path
 
 import astropy.units as u
 from astropy.time import Time
@@ -74,24 +69,3 @@ def night_plan(p, run_id, night_id, schedule_id=None) -> dict:
 
 def _tzabbr(t: Time, tz) -> str:
     return t.to_datetime(timezone=dt.timezone.utc).astimezone(tz).tzname() or ""
-
-
-def write_night_plan(p, run_id, night_id, path, charts=True) -> Path:
-    """Self-contained HTML (finding charts embedded) for printing or saving as PDF."""
-    from jinja2 import Environment, FileSystemLoader, select_autoescape
-    data = night_plan(p, run_id, night_id)
-    if charts:
-        for c in data["charts"]:
-            buf = io.BytesIO()
-            tmp = Path(path).with_suffix(f".chart{c['id']}.png")
-            try:
-                p.finding_chart(c["id"], path=tmp)
-                c["src"] = "data:image/png;base64," + base64.b64encode(tmp.read_bytes()).decode()
-            finally:
-                tmp.unlink(missing_ok=True)
-            del buf
-    env = Environment(loader=FileSystemLoader(str(Path(__file__).parents[1] / "web" / "templates")),
-                      autoescape=select_autoescape(["html"]))
-    html = env.get_template("print/night_plan.html").render(d=data, standalone=True)
-    Path(path).write_text(html, encoding="utf-8")
-    return Path(path)

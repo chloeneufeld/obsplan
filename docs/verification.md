@@ -8,7 +8,7 @@ What each number and convention rests on, and what still needs to be confirmed b
 |---|---|---|
 | Slicer fields: 33×20.4″, 16.5×20.4″, 8.4×20.4″ | Keck configurations page, table | verified (the page text says 1.39″ / 0.7″ slices and "20 arcsec"; the table values are used) |
 | Slice widths 1.35 / 0.69 / 0.35″; 24 slices | same | verified (24 = width / slice width) |
-| **PA convention**: rotdest = E of N angle of the 20.4″ slice axis | KCWI planning convention (`w=20.4″`, `theta=PA`) | **verified** on reduced KCWI data; `obsplan verify-pa` re-checks |
+| **PA convention**: rotdest = E of N angle of the 20.4″ slice axis | KCWI planning convention (`w=20.4″`, `theta=PA`) | **verified** on reduced KCWI data |
 | Blue R, dispersion, total range, instantaneous width, NAS width | configurations page | verified, except BH1 ("forthcoming") |
 | Blue band model: centered, mean of the quoted instantaneous width | obsplan model | approximate; no detector-edge vignetting |
 | Red R (lower limits), dispersion, ranges, cwave → range examples | configurations page (lab values) | **not verified on sky** (Keck) |

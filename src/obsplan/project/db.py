@@ -29,20 +29,6 @@ HEAD = "v05"
 MIGRATIONS = Path(__file__).parent / "migrations"
 
 
-def _sql_default(col) -> str:
-    d = col.default
-    if d is None or not getattr(d, "is_scalar", False):
-        return ""
-    v = d.arg
-    if isinstance(v, bool):
-        return f" DEFAULT {int(v)}"
-    if isinstance(v, (int, float)):
-        return f" DEFAULT {v}"
-    if isinstance(v, str):
-        return " DEFAULT '" + v.replace("'", "''") + "'"
-    return ""
-
-
 # The 0.1 -> 0.2 difference was purely additive; these are the columns/tables 0.2 added.
 _V02_ADDED = {
     "configurations": [("deleted", "BOOLEAN DEFAULT 0")],
@@ -148,15 +134,6 @@ def init_db(engine) -> dict:
             m.value = str(SCHEMA_VERSION)
         s.commit()
     return info
-
-
-def schema_version(engine) -> int | None:
-    if "meta" not in inspect(engine).get_table_names():
-        return None
-    S = sessionmaker(engine, future=True)
-    with S() as s:
-        m = s.execute(select(Meta).where(Meta.key == "schema_version")).scalar_one_or_none()
-        return int(m.value) if m else None
 
 
 @contextmanager

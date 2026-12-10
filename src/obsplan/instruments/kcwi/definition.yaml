@@ -29,7 +29,7 @@ provenance:
      source: "https://www2.keck.hawaii.edu/inst/kcwi/configurations.html"}
   - {parameter: "Footprint orientation: slice axis PA = rotdest (rotmode=pa)", source_type: observer_verification, status: verified,
      last_checked: "2026-12-08", applicable: "all", empirical_validation: passed, uncertainty: "",
-     source: "confirmed by the observer on reduced KCWI data (2026-12-08); re-check any time with `obsplan verify-pa CUBE.fits`"}
+     source: "confirmed on reduced KCWI data (2026-12-08)"}
   - {parameter: "Blue grating ranges and resolving powers", source_type: official_documentation, status: documented,
      last_checked: "2026-12-08", applicable: "current", empirical_validation: pending, uncertainty: "bandpass edges modeled as centered mean width",
      source: "https://www2.keck.hawaii.edu/inst/kcwi/configurations.html"}
@@ -65,7 +65,7 @@ geometry:
   pa_convention_note: >-
     PA is the east-of-north direction of the 20.4" slice axis and equals
     rotdest with rotmode=pa. Verified by the observer on reduced KCWI data
-    (2026-12-08); `obsplan verify-pa CUBE.fits` re-checks it.
+    (2026-12-08).
 
 slicers:
   large:
