@@ -767,7 +767,7 @@ def _start_backup_loop(proj, every_s: float = 300):
     threading.Thread(target=loop, daemon=True, name="obsplan-backup").start()
     atexit.register(lambda: (stop.set(), safe()))
 
-def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True):
+def serve(host: str = "127.0.0.1", port: int = 8765):
     import uvicorn
     settings.ensure()
     app = create_app()
@@ -775,6 +775,5 @@ def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True):
     url = f"http://{host}:{port}/"
     print(f"obsplan {__version__} — {url}\n  data folder: {proj.path.parent}\n  backups:     {proj.backups.dir}")
     _start_backup_loop(proj)
-    if open_browser:
-        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host=host, port=port, log_level="warning")

@@ -43,7 +43,7 @@
         <h2>Display</h2>
         <div class="grid2">
           <label class="f">Theme<select :value="OP.theme()" @change="OP.setTheme($event.target.value)">
-            <option value="dark">Dark</option><option value="light">Light</option><option value="night">Night (red, for the control room)</option></select></label>
+            <option value="dark">Dark</option><option value="light">Light</option></select></label>
           <span></span>
           <label class="f">Show times in<select :value="$store.time.mode" @change="OP.setTimeMode($event.target.value)">
             <option value="site" x-text="`Observatory (${OP.siteZone})`"></option><option value="utc">UT</option><option value="user">My time zone</option></select></label>

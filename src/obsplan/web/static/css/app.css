@@ -1,4 +1,4 @@
-/* obsplan: a dense, desktop-oriented UI. Themes: dark (default), night (red), light.
+/* obsplan: a dense, desktop-oriented UI. Themes: dark (default) and light.
    Contents: tokens · base · shell · controls · cards and tables · popovers and dialogs · plots ·
    target page · targets list · schedule · tonight · instrument · observing log · print */
 
@@ -14,15 +14,6 @@
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --r: 7px; --r-lg: 10px;
-  color-scheme: dark;
-}
-[data-theme="night"] {
-  --bg: #0a0000; --panel: #140303; --panel-2: #1b0505; --panel-3: #240808; --border: #3a0d0d; --border-2: #4d1212;
-  --text: #ff8f8f; --muted: #c25656; --faint: #8a3a3a; --accent: #ff5c5c; --accent-2: #a83232;
-  --ok: #d46a6a; --warn: #ff9e6a; --err: #ff4040; --info: #ff7a7a;
-  --sci: #b84a4a; --ovh: #8f3a5a; --cal: #a8603a; --buf: #5a2a2a; --sky: #c27a3a; --logo-gold: #ffa07a;
-  --blue-arm: #b84a4a; --red-arm: #ff5c5c;
-  --shade: rgba(255,60,60,0.05); --shade-2: rgba(255,60,60,0.1);
   color-scheme: dark;
 }
 [data-theme="light"] {
@@ -248,9 +239,6 @@ details.pop > summary::-webkit-details-marker { display: none; }
 .plot-toggles { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; font-size: 12px; }
 .plot-toggles input[type=number] { width: 58px; padding: 2px 6px; }
 svg.vstrip { height: 22px; display: block; flex: none; }
-/* night theme: push imagery and plots to red to protect dark adaptation */
-[data-theme="night"] .viewer, [data-theme="night"] .timeline svg, [data-theme="night"] .plot, [data-theme="night"] #specplot,
-[data-theme="night"] #stdplot, [data-theme="night"] #skyview, [data-theme="night"] .stdlook { filter: grayscale(1) sepia(1) saturate(5) hue-rotate(-45deg) brightness(.7); }
 
 /* ---------- target page: target panel · image · selected pointing */
 .tgt { display: grid; grid-template-columns: 310px minmax(0, 1fr) 0; height: 100%; }

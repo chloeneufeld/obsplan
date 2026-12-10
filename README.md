@@ -20,8 +20,7 @@ pip install -e .
 obsplan serve
 ```
 
-This opens a browser window. The first time you run it, it will ask where to keep your data (default `~/obsplan-data`; you can change this in **Settings**), where you data will be backed up automatically while obsplan runs. On the start page, **Load demo
-run** gives you a filled-in example to explore.
+This opens a browser window. The first time you run it, it will ask where to keep your data (default `~/obsplan-data`), where your data will be backed up automatically while obsplan runs. **Settings** shows where everything is kept. On the start page, **Load demo run** gives you a filled-in example to explore.
 
 ## Using obsplan
 
@@ -40,9 +39,7 @@ During your observing night, **Schedule → Tonight** has a clock, a checklist, 
 
  `obsplan serve --port 9000` | use another port 
 
- `obsplan serve --no-browser` | don't open a browser window 
- 
- `obsplan serve --data NEW/PATH` | move your data to another folder 
+ `obsplan serve --data NEW/PATH` | keep your data in another folder from now on (to move existing data, move the folder there first) 
 
 ## Updating
 
@@ -52,3 +49,15 @@ pip install -e .
 ```
 
 (your data folder will not be affected)
+
+## Acknowledgements
+
+- Made using Claude Opus 5.5 / Fable 5.2.
+- Images come from the [DESI Legacy Imaging Surveys](https://www.legacysurvey.org/) viewer, which also serves the SDSS and GALEX cutouts.
+- Name lookups use the [NASA/IPAC Extragalactic Database (NED)](https://ned.ipac.caltech.edu/), which is funded by NASA and operated by the California Institute of Technology.
+- Flux-standard reference spectra come from the [KCWI Data Reduction Pipeline](https://github.com/Keck-DataReductionPipelines/KCWI_DRP).
+- Built on [astropy](https://www.astropy.org/) and [astroplan](https://astroplan.readthedocs.io/).
+
+## License
+
+MIT; see `LICENSE`.

@@ -30,14 +30,13 @@ def main(argv=None) -> int:
     s.add_argument("--data", metavar="PATH", help="keep your runs in this folder from now on")
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--offline", action="store_true", help="never use the network; cached images and lookups only")
-    s.add_argument("--no-browser", action="store_true", help="don't open a browser window")
     a = ap.parse_args(argv)
     if not os.environ.get("OBSPLAN_DATA"):
         _choose_data_dir(a.data)
     if a.offline:
         os.environ["OBSPLAN_OFFLINE"] = "1"
     from .web.app import serve
-    serve(port=a.port, open_browser=not a.no_browser)
+    serve(port=a.port)
     return 0
 
 

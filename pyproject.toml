@@ -7,6 +7,7 @@ name = "obsplan"
 version = "0.10.0"
 description = "Local-first observing planner for Keck/KCWI: visibility, Legacy Survey finding charts, IFU pointings, standards, scheduling and starlists."
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = [
   "numpy>=1.24",

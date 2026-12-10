@@ -156,13 +156,8 @@
     document.querySelectorAll("[data-saving]").forEach((el) => (el.textContent = pending > 0 ? "Saving…" : "All changes saved"));
   };
   OP.debounce = function (fn, ms = 350) { let t; return function (...a) { const self = this; clearTimeout(t); t = setTimeout(() => fn.apply(self, a), ms); }; };
-  OP.theme = () => { try { return localStorage.getItem("op.theme") || "dark"; } catch (e) { return "dark"; } };
+  OP.theme = () => { try { return localStorage.getItem("op.theme") === "light" ? "light" : "dark"; } catch (e) { return "dark"; } };
   OP.setTheme = (t) => { document.documentElement.dataset.theme = t; try { localStorage.setItem("op.theme", t); } catch (e) {} };
-  // red night mode on/off from the top bar; plots take their colors when drawn, so the page reloads
-  OP.toggleNight = () => {
-    if (OP.theme() === "night") OP.setTheme(OP.pref("dayTheme", "dark")); else { OP.setPref("dayTheme", OP.theme()); OP.setTheme("night"); }
-    location.reload();
-  };
   OP.pref = (k, d) => { try { const v = localStorage.getItem("op." + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
   OP.setPref = (k, v) => { try { localStorage.setItem("op." + k, JSON.stringify(v)); } catch (e) {} };
   OP.css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
