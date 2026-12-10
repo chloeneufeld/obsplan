@@ -1,0 +1,96 @@
+<div x-data="expPage()" x-cloak x-show="['recipes','configs'].includes($store.inst.tab)">
+
+
+  <div x-show="$store.inst.tab==='recipes'" class="cols" style="grid-template-columns: 260px 1fr; align-items:start">
+    <div class="card" style="padding:8px">
+      <button class="sm" style="width:100%;justify-content:center;margin-bottom:6px" @click="add()">+ New preset</button>
+      <template x-for="r in recipes" :key="r.id"><div class="tree"><div class="t" :class="cur && cur.id===r.id && 'on'" @click="pick(r)">
+        <span style="flex:1" x-text="r.name"></span><span class="faint small" x-text="OP.fmtDur(r.estimate.total_s)"></span></div></div></template>
+      <div class="empty" x-show="!recipes.length">No presets yet</div>
+    </div>
+    <div class="card" x-show="cur">
+      <template x-if="cur"><div>
+        <div class="row"><input x-model="cur.name" @change="save()" style="font-weight:600;width:280px"><span class="grow"></span>
+          <label class="inline">estimate with <select x-model.number="cfgId" @change="estimate()"><template x-for="c in configs"><option :value="c.id" x-text="c.name" :selected="c.id===cfgId"></option></template></select></label>
+          <button class="sm danger" @click="remove()">Delete</button></div>
+        <div style="max-width:680px" @change="save()">
+          <h3 style="margin:14px 0 6px">Exposure block <span class="faint small">blue and red are taken together</span></h3>
+          <div class="grid4">
+            <label class="f">Blue exposures<input type="number" min="0" x-model.number="cur.params.n_exp"></label>
+            <label class="f">Blue length (s)<input type="number" min="0" step="10" x-model.number="cur.params.exptime_s"></label>
+            <label class="f">Red exposures<input type="number" min="0" x-model.number="cur.params.n_red" :placeholder="cur.params.n_exp"></label>
+            <label class="f">Red length (s)<input type="number" min="0" step="10" x-model.number="cur.params.red_exptime_s" :placeholder="cur.params.exptime_s"></label>
+          </div>
+          <div class="grid4" style="margin-top:8px">
+            <label class="f">Repeat the block<input type="number" min="1" x-model.number="cur.params.repeats"></label>
+            <div class="small faint" style="grid-column: span 3; align-self:end; padding-bottom:6px">A pointing can use a different number.</div>
+          </div>
+
+          <h3 style="margin:16px 0 6px">Sky</h3>
+          <div class="grid4">
+            <label class="f" style="grid-column: span 2">Sky visits<select x-model="cur.params.sky_pattern">
+              <option value="none">No sky</option><option value="before">Once, before the blocks</option><option value="after">Once, after the blocks</option>
+              <option value="between">Between blocks</option><option value="around">Before, between and after</option></select></label>
+            <label class="f" x-show="['between','around'].includes(cur.params.sky_pattern)">after every<input type="number" min="1" x-model.number="cur.params.sky_every" placeholder="1"></label>
+            <span x-show="!['between','around'].includes(cur.params.sky_pattern)"></span>
+            <span></span>
+          </div>
+          <div class="grid4" style="margin-top:8px" x-show="cur.params.sky_pattern && cur.params.sky_pattern !== 'none'">
+            <label class="f">Sky exposures per visit<input type="number" min="0" x-model.number="cur.params.n_sky" placeholder="1"></label>
+            <label class="f">Blue sky length (s)<input type="number" min="0" step="10" x-model.number="cur.params.sky_exptime_s"></label>
+            <label class="f">Red sky length (s)<input type="number" min="0" step="10" x-model.number="cur.params.sky_red_exptime_s" :placeholder="cur.params.sky_exptime_s"></label>
+            <span></span>
+          </div>
+
+          <h3 style="margin:16px 0 6px">Overheads</h3>
+          <div class="grid4">
+            <label class="f">Per block (min)<input type="number" min="0" step="0.5" :value="cur.params.overhead_s != null ? +(cur.params.overhead_s/60).toFixed(2) : ''"
+              :placeholder="est ? `readouts ≈ ${(est.detailed_overhead_s/60).toFixed(1)}` : 'auto'" @change="cur.params.overhead_s = $event.target.value === '' ? null : +$event.target.value * 60"></label>
+            <label class="f">Acquisition per visit (min)<input type="number" min="0" step="0.5" :value="cur.params.acquisition_s != null && cur.params.acquisition_s !== '' ? +(cur.params.acquisition_s/60).toFixed(2) : ''"
+              :placeholder="est ? (est.assumptions.acquisition_default_s/60).toFixed(1) : ''" @change="cur.params.acquisition_s = $event.target.value === '' ? null : +$event.target.value * 60"></label>
+            <label class="f">Offset to sky (s)<input type="number" min="0" x-model.number="cur.params.offset_s" :placeholder="est && est.assumptions.offset_s"></label>
+            <span></span>
+          </div>
+          <div class="small faint" style="margin-top:4px" x-show="est">Defaults from <a :href="est && est.assumptions.overheads_url" target="_blank" rel="noopener">Keck's estimated overheads</a>:
+            readout <span x-text="est && `blue ${(est.assumptions.readout_blue_mode||'').toLowerCase()} ${est.assumptions.readout_blue_s} s, red ${est.assumptions.readout_red_s} s (incl. 13 s erase)`"></span> per exposure
+            (set the readout mode on the setup); acquisition 2 min per visit (Keck: 0.5–5 min; set your own above). The 2-min slew to the next target happens while the last exposure reads out, so it adds nothing; the 1-min offset to sky (each way) is an assumption.</div>
+        </div>
+        <template x-if="est"><div style="margin-top:14px;max-width:680px">
+          <hr class="sep">
+          <div class="muted small">Sequence</div>
+          <div class="seqview"><template x-for="(st,i) in est.sequence"><span :class="st" x-text="st==='block' ? `Block ${est.sequence.slice(0,i+1).filter(x=>x==='block').length}` : 'Sky'"></span></template></div>
+          <div class="grid3" style="margin-top:10px">
+            <div><div class="muted small">Science integration</div><div class="big" x-text="intText()"></div></div>
+            <div><div class="muted small">One block</div><div class="big" x-text="`${(est.block_s/60).toFixed(1)} min`"></div></div>
+            <div><div class="muted small">Total observing time</div><div class="big" x-text="`${(est.total_s/60).toFixed(1)} min`"></div></div>
+          </div>
+          <div class="bar" style="margin-top:10px;height:14px">
+            <template x-for="s in segs()"><div :style="`width:${s.pct}%;background:${s.c}`" :title="`${s.l}: ${OP.fmtDur(s.v)}`"></div></template></div>
+          <div class="legend"><template x-for="s in segs()"><span :style="`--c:${s.c}`" x-text="s.l"></span></template></div>
+          <div class="small muted" style="margin-top:6px" x-show="est.parts" x-text="est.parts ? 'Made of: ' + est.parts.map(p => `${p.label} ${(p.s/60).toFixed(1)}`).join(' + ') + ' min' : ''"></div>
+        </div></template>
+        <details class="advanced" style="margin-top:14px;max-width:680px">
+          <summary>Advanced</summary>
+          <div class="small muted" style="margin:6px 0">Leave “Per block” empty to use the readout times below instead.</div>
+          <div class="grid3" @change="save()">
+            <label class="f">Blue readout (s)<input type="number" min="0" x-model.number="cur.params.readout_blue_s" :placeholder="est && est.assumptions.readout_blue_s"></label>
+            <label class="f">Red readout (s)<input type="number" min="0" x-model.number="cur.params.readout_red_s" :placeholder="est && est.assumptions.readout_red_s"></label>
+            <label class="f">Extra time (s)<input type="number" min="0" step="60" x-model.number="cur.params.extra_s"></label>
+          </div>
+          <div class="small faint" style="margin-top:6px"></div>
+        </details>
+      </div></template>
+    </div>
+  </div>
+
+  <div x-show="$store.inst.tab==='configs'" style="margin-top:12px">
+    <details class="card advanced" @toggle="$event.target.open && loadCal()">
+      <summary>Afternoon calibrations checklist</summary>
+      <div class="small muted" style="margin:6px 0">One set per distinct setup you use (all presets if nothing is scheduled). Counts and exposure times from <a href="https://www2.keck.hawaii.edu/inst/kcwi/overheads_estimated.html" target="_blank" rel="noopener">Keck's estimated overheads</a>; time = CAL script (3 min per set) + exposures × slicer factor (large 1, medium 2, small 16) + readouts. Each setup also needs its own flux standard.</div>
+      <template x-for="c in cal.plan"><div style="margin-top:8px">
+        <div class="row"><b x-text="c.used_by.join(', ')"></b><span class="mono small faint" x-text="c.state"></span><span class="grow"></span><span class="small" x-show="c.duration_s" x-text="`≈ ${OP.fmtDur(c.duration_s)}`"></span></div>
+        <template x-for="f in c.frames"><label class="inline small" style="display:flex;margin:3px 0"><input type="checkbox"> <span x-text="f.blue_n != null ? `${f.type.replaceAll('_',' ')}: blue ${f.blue_n}, red ${f.red_n}` : `${f.count} × ${f.type.replaceAll('_',' ')}`"></span></label></template>
+      </div></template>
+    </details>
+  </div>
+</div>

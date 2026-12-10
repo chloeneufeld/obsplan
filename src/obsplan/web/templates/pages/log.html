@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+{% block content %}
+<div x-data="nightLog()" x-cloak class="nightlog-page">
+  <div class="page-head">
+    <div><h1>Observing log</h1></div>
+    <div class="actions">
+      <button class="sm" @click="fillFromPlan()" :disabled="!log" title="add a row for every planned exposure, in the night's order">Fill from plan</button>
+      <button class="sm" @click="copyTable()" :disabled="!log" title="paste straight into Google Sheets or Excel">Copy for Google Sheets</button>
+      <a class="btn sm" :href="log ? `/api/runs/${OP.runId}/nights/${nightId}/log.csv` : '#'">Download CSV</a>
+      <button class="sm" @click="window.print()" :disabled="!log">Print</button>
+    </div>
+  </div>
+  <div class="tabs">
+    <template x-for="(n,i) in run.nights"><button :class="n.id===nightId && 'on'" @click="pick(n.id)" x-text="`Night ${i+1} · ${n.date}`"></button></template>
+  </div>
+  <div class="empty card" x-show="!run.nights.length">No observing nights yet. <a href="/runs/{{ run.id }}/overview">Add them on the Overview</a>.</div>
+
+  <template x-if="log">
+  <div class="card sheet-card">
+    <div class="sheet-title">
+      <div class="row" style="justify-content:center;gap:6px"><b x-text="log.title_date"></b><span class="faint">|</span>
+        <input class="bare" x-model="log.telescope" @input="dirty()" :size="Math.max(6, (log.telescope || '').length + 1)"></div>
+      <div class="row" style="justify-content:center;gap:6px"><span class="muted">Observers:</span>
+        <input class="bare" x-model="log.observers" @input="dirty()" placeholder="names" style="width:380px"></div>
+    </div>
+
+    <div class="scroll">
+    <table class="logsheet setup">
+      <thead><tr>
+        <template x-for="(l,k) in setupLabels"><th :class="k < 7 ? 'blue' : 'red'" x-text="l"></th></template><th class="ctl"></th></tr></thead>
+      <tbody>
+        <template x-for="(r,i) in log.setups" :key="'s'+i"><tr>
+          <template x-for="f in setupFields"><td><input class="cell" x-model="r[f]" @input="dirty()"></td></template>
+          <td class="ctl"><button class="xs ghost" title="remove this setup row" @click="log.setups.splice(i,1); dirty()">×</button></td></tr></template>
+      </tbody>
+    </table>
+    </div>
+    <div class="row" style="margin:4px 0 12px;gap:6px">
+      <button class="xs ghost" @click="log.setups.push(blankSetup()); dirty()">+ setup row</button>
+      <button class="xs" @click="fillSetups('night')" title="One row per setup used on this night">Fill from tonight's setups</button>
+      <button class="xs ghost" @click="fillSetups('all')" title="One row per setup in the run">all setups</button>
+      <span class="faint small"></span>
+    </div>
+
+    <div class="scroll">
+    <table class="logsheet frames" @keydown="key($event)">
+      <thead>
+        <tr class="side"><th></th><th colspan="6" class="blue">Blue side</th><th class="gap"></th><th colspan="3" class="red">Red side</th><th class="ctl"></th></tr>
+        <tr>
+          <th class="blue2" style="min-width:150px">Target</th><th class="blue2">Frame #</th><th class="blue2">Exptime</th><th class="blue2">PA</th><th class="blue2">UT Time</th><th class="blue2">Obs Type</th><th class="blue2" style="min-width:200px">Notes</th>
+          <th class="gap"></th><th class="red2">Frame #</th><th class="red2">Exptime</th><th class="red2" style="min-width:200px">Notes</th><th class="ctl"></th></tr>
+      </thead>
+      <tbody>
+        <template x-for="(r,i) in log.rows" :key="r._k">
+          <tr :class="r.kind==='separator' && 'sep'">
+            <template x-if="r.kind==='separator'">
+              <td colspan="11"><input class="cell bare" x-model="r.target" @input="dirty()" placeholder="" :data-r="i" data-c="target"></td>
+            </template>
+            <template x-if="r.kind!=='separator'"><td><input class="cell" list="log-targets" x-model="r.target" @input="dirty()" @change="targetSet(i)" :data-r="i" data-c="target"></td></template>
+            <template x-if="r.kind!=='separator'"><td><input class="cell num" x-model="r.b_frame" @input="dirty()" @focus="suggestFrame(i, 'b_frame', $event)" :data-r="i" data-c="b_frame"></td></template>
+            <template x-if="r.kind!=='separator'"><td><input class="cell num" x-model="r.b_exptime" @input="dirty()" :data-r="i" data-c="b_exptime"></td></template>
+            <template x-if="r.kind!=='separator'"><td><input class="cell num" x-model="r.pa" @input="dirty()" :data-r="i" data-c="pa"></td></template>
+            <template x-if="r.kind!=='separator'"><td class="ut"><input class="cell num" x-model="r.ut" @input="dirty()" :data-r="i" data-c="ut" placeholder="">
+              <button class="stamp" tabindex="-1" x-show="!r.ut" @click="r.ut = utNow(); dirty()" title="stamp the current UT">now</button></td></template>
+            <template x-if="r.kind!=='separator'"><td><input class="cell" list="log-types" x-model="r.obs_type" @input="dirty()" :data-r="i" data-c="obs_type" style="width:70px"></td></template>
+            <template x-if="r.kind!=='separator'"><td><input class="cell" x-model="r.b_notes" @input="dirty()" :data-r="i" data-c="b_notes"></td></template>
+            <template x-if="r.kind!=='separator'"><td class="gap"></td></template>
+            <template x-if="r.kind!=='separator'"><td><input class="cell num" x-model="r.r_frame" @input="dirty()" @focus="suggestFrame(i, 'r_frame', $event)" :data-r="i" data-c="r_frame"></td></template>
+            <template x-if="r.kind!=='separator'"><td><input class="cell num" x-model="r.r_exptime" @input="dirty()" :data-r="i" data-c="r_exptime"></td></template>
+            <template x-if="r.kind!=='separator'"><td><input class="cell" x-model="r.r_notes" @input="dirty()" :data-r="i" data-c="r_notes"></td></template>
+            <td class="ctl"><span class="rowctl">
+              <button class="xs ghost" title="insert a row below (Ctrl+Enter)" @click="insert(i+1)">+</button>
+              <button class="xs ghost" title="insert a divider below" @click="insert(i+1, 'separator')">—</button>
+              <button class="xs ghost" title="delete this row" @click="remove(i)">×</button></span></td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+    </div>
+    <datalist id="log-targets"><template x-for="t in targetNames"><option :value="t"></option></template></datalist>
+    <datalist id="log-types"><option value="sci"></option><option value="sky"></option><option value="std"></option><option value="cal"></option><option value="focus"></option><option value="test"></option></datalist>
+    <div class="row noprint" style="margin-top:8px;gap:8px">
+      <button class="sm" @click="insert(log.rows.length)">+ Row</button>
+      <button class="sm" @click="insert(log.rows.length, 'separator')">+ Divider</button>
+      <span class="faint small">Enter: next row · Ctrl+Enter: insert a row</span>
+    </div>
+  </div>
+  </template>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>OP.run = {{ run | tojson }};
+function nightLog() {
+  const run = OP.run, qp = new URLSearchParams(location.search);
+  let key = 0;
+  const SF = ["target_type", "slicer", "blue_grating", "pwave_b", "cwave_b", "filter_b", "binning_b", "red_grating", "pwave_r", "cwave_r", "binning_r"];
+  const RF = ["target", "b_frame", "b_exptime", "pa", "ut", "obs_type", "b_notes", "r_frame", "r_exptime", "r_notes"];
+  return {
+    run, nightId: +qp.get("night") || OP.ctx().night_id || OP.defaultNightId(run.nights), log: null, targetNames: [],
+    setupFields: SF, setupLabels: ["Target Type", "Slicer", "Blue Grating", "PwaveB", "CwaveB", "FilterB", "BinningB", "Red Grating", "PwaveR", "CwaveR", "BinningR"],
+    _t: null, _saving: false, _again: false,
+    async init() {
+      if (this.nightId) await this.load();
+      const pts = await OP.get(`/api/runs/${OP.runId}/pointings`);
+      this.targetNames = [...new Set(pts.map((p) => p.name))];
+      window.addEventListener("beforeunload", () => {            // flush a pending edit when the page closes
+        if (!this._t || !this.log) return;
+        fetch(`/api/runs/${OP.runId}/nights/${this.nightId}/log`, { method: "PUT", keepalive: true, headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ observers: this.log.observers, telescope: this.log.telescope, setups: this.log.setups, rows: this.log.rows.map(({ _k, ...r }) => r) }) });
+      });
+    },
+    pick(id) { if (this._t) this.saveNow(); this.nightId = id; history.replaceState(null, "", `?night=${id}`); Alpine.store("ctx").set({ night_id: id }); this.load(); },
+    tag(rows) { return rows.map((r) => Object.assign({ _k: ++key }, r)); },
+    async load() {
+      const l = await OP.get(`/api/runs/${OP.runId}/nights/${this.nightId}/log`);
+      l.rows = this.tag(l.rows); this.log = l;
+    },
+    blankSetup() { return Object.fromEntries(SF.map((f) => [f, ""])); },
+    blankRow(kind = "row") { const r = Object.fromEntries(RF.map((f) => [f, ""])); r.kind = kind; r._k = ++key; return r; },
+    // ------------------------------------------------ saving (debounced, whole sheet, with revision)
+    dirty() { clearTimeout(this._t); this._t = setTimeout(() => this.saveNow(), 700); },
+    async saveNow() {
+      clearTimeout(this._t); this._t = null;
+      if (this._saving) { this._again = true; return; }
+      this._saving = true;
+      const body = { revision: this.log.revision, observers: this.log.observers, telescope: this.log.telescope, setups: this.log.setups,
+        rows: this.log.rows.map(({ _k, ...r }) => r) };
+      try { const r = await OP.api("PUT", `/api/runs/${OP.runId}/nights/${this.nightId}/log`, body); this.log.revision = r.revision; }
+      catch (e) { if (e.status === 409) { OP.toast("The log was changed in another window; reloaded", "error"); await this.load(); } }
+      finally { this._saving = false; if (this._again) { this._again = false; this.saveNow(); } }
+    },
+    // ------------------------------------------------ editing helpers
+    insert(at, kind = "row") {
+      const r = this.blankRow(kind);
+      const prev = this.log.rows.slice(0, at).reverse().find((x) => x.kind !== "separator");
+      if (kind === "row" && prev) { r.target = prev.target; r.b_exptime = prev.b_exptime; r.r_exptime = prev.r_exptime; r.obs_type = prev.obs_type; }
+      this.log.rows.splice(at, 0, r); this.dirty();
+      this.$nextTick(() => this.focus(at, kind === "row" ? "b_frame" : "target"));
+    },
+    async remove(i) {
+      const r = this.log.rows[i], filled = RF.some((f) => r[f]);
+      if (filled && !(await OP.confirm(`Delete this row${r.target ? " (" + r.target + ")" : ""}?`, { ok: "Delete", danger: true }))) return;
+      this.log.rows.splice(i, 1); this.dirty();
+    },
+    focus(i, c) { const el = document.querySelector(`.logsheet [data-r="${i}"][data-c="${c}"]`); if (el) { el.focus(); if (el.select) el.select(); } },
+    key(e) {
+      const el = e.target; if (!el.dataset || el.dataset.r === undefined) return;
+      const i = +el.dataset.r, c = el.dataset.c;
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.insert(i + 1); return; }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (i + 1 >= this.log.rows.length) this.insert(i + 1);
+        else this.$nextTick(() => this.focus(i + 1, this.log.rows[i + 1].kind === "separator" ? "target" : c));
+      }
+      if (e.key === "ArrowUp" && i > 0 && el.selectionStart === 0) { e.preventDefault(); this.focus(i - 1, c); }
+      if (e.key === "ArrowDown" && i + 1 < this.log.rows.length && el.selectionStart === el.value.length) { e.preventDefault(); this.focus(i + 1, c); }
+    },
+    // next frame number: one past the last number above; a range above (e.g. 36-37) suggests a range of the same length
+    suggestFrame(i, f, ev) {
+      const r = this.log.rows[i]; if (r[f]) return;
+      for (let j = i - 1; j >= 0; j--) {
+        const v = String(this.log.rows[j][f] || "").trim(); if (!v) continue;
+        const m = v.match(/^(\d+)\s*(?:[-–]\s*(\d+))?$/); if (!m) return;
+        const a = +m[1], b = m[2] ? +m[2] : a, n = b - a;
+        r[f] = n > 0 ? `${b + 1}-${b + 1 + n}` : String(b + 1);
+        this.dirty(); this.$nextTick(() => ev.target.select()); return;
+      }
+    },
+    targetSet(i) {
+      const r = this.log.rows[i]; if (!r.target) return;
+      const prev = this.log.rows.slice(0, i).reverse().find((x) => x.target === r.target && x.kind !== "separator");
+      if (prev) { for (const f of ["b_exptime", "r_exptime", "obs_type"]) if (!r[f]) r[f] = prev[f]; }
+      this.dirty();
+    },
+    utNow() { const d = new Date(); return `${d.getUTCHours()}:${String(d.getUTCMinutes()).padStart(2, "0")}`; },
+    async fillSetups(scope) {
+      const rows = await OP.get(`/api/runs/${OP.runId}/nights/${this.nightId}/log/setups?scope=${scope}`);
+      const has = this.log.setups.some((r) => SF.some((f) => r[f]));
+      if (has && !(await OP.confirm(`Replace the ${this.log.setups.length} setup row(s) with ${rows.length} from the configurations?`, { ok: "Replace" }))) return;
+      this.log.setups = rows; this.dirty();
+    },
+    async fillFromPlan() {
+      const rows = await OP.get(`/api/runs/${OP.runId}/nights/${this.nightId}/log/from_plan`);
+      if (!rows.length) return OP.toast("Nothing planned on this night yet", "error");
+      const empty = !this.log.rows.some((r) => RF.some((f) => r[f]));
+      if (!empty && !(await OP.confirm(`Add ${rows.length} rows from the plan below the existing rows?`, { ok: "Add rows" }))) return;
+      if (empty) this.log.rows = [];
+      this.log.rows.push(...this.tag(rows)); this.dirty();
+    },
+    async copyTable() {
+      const r = await fetch(`/api/runs/${OP.runId}/nights/${this.nightId}/log.tsv`); const txt = await r.text();
+      await OP.copy(txt, "Log copied: paste it into Google Sheets or Excel");
+    },
+  };
+}
+</script>
+{% endblock %}

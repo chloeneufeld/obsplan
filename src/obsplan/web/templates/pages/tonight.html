@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block content %}
+<div x-data="tonight()" x-cloak>
+  <div class="page-head">
+    <div><h1>Schedule</h1></div>
+  </div>
+  {% include "partials/schedule_tabs.html" %}
+  <div class="tabs">
+    <template x-for="(n,i) in run.nights"><button :class="n.id===nightId && 'on'" @click="pick(n.id)">
+      <span x-text="`Night ${i+1} · ${n.date}`"></span><span class="pill info small" style="margin-left:6px" x-show="n.id===tonightId">tonight</span></button></template>
+  </div>
+  <div class="empty card" x-show="!run.nights.length">No observing nights yet. <a :href="`/runs/${OP.runId}/overview`">Add them on the Overview</a>.</div>
+
+  <template x-if="st">
+  <div class="cols" style="grid-template-columns: minmax(0, 1fr) 360px; align-items:start">
+    <div class="card">
+      <div class="row"><svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 14A8 8 0 1 1 10 4a6 6 0 0 0 10 10z"/></svg>
+        <h2 style="margin:0" x-text="`Night ${idx()+1}`"></h2><span class="muted" x-text="st.night.date"></span><span class="grow"></span>
+        <span class="pill warn" x-show="outside()" x-text="before() ? 'night has not started' : 'night is over'"></span>
+      </div>
+      <div class="grid3" style="margin:14px 0">
+        <div><div class="muted small" x-text="OP.tzLabel(now)"></div><div class="clock" x-text="OP.t(now)"></div></div>
+        <div><div class="muted small">LST</div><div class="clock" x-text="lst()"></div></div>
+        <div><div class="muted small" x-text="before() ? 'Night starts in' : 'Time left'"></div><div class="clock" x-text="left()"></div></div>
+      </div>
+      <div class="small muted" x-text="twilightLine()"></div>
+      <hr class="sep">
+      <template x-for="b in st.blocks" :key="b.id">
+        <div>
+          <div class="tn-row" :class="{done: b.status==='done', aborted: b.status==='aborted', next: b.id===st.next_id && !b.status.match(/done|aborted/)}">
+            <button class="check" @click="toggle(b)" :title="b.status==='done' ? 'mark as not done' : 'mark as done'">
+              <svg x-show="b.status==='done'" viewBox="0 0 24 24" width="14" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12l5 5 9-10"/></svg></button>
+            <span class="mono" x-text="OP.t(b.start_utc)"></span>
+            <span class="grow" @click="open = open===b.id ? null : b.id" style="cursor:pointer">
+              <span class="tn-label" x-text="b.label"></span>
+              <span class="faint small" x-show="b.kind!=='science'" x-text="b.kind"></span>
+              <span class="pill info small" x-show="b.id===st.next_id && b.status==='planned'">next</span>
+              <span class="pill warn small" x-show="b.status==='aborted'">aborted</span>
+            </span>
+            <span class="faint small" x-text="OP.fmtDur(b.duration_s)"></span>
+            <span class="chev" @click="open = open===b.id ? null : b.id" x-text="open===b.id ? '▾' : '›'"></span>
+          </div>
+          <div class="tn-detail" x-show="open===b.id">
+            <table class="t small">
+              <tr x-show="b.ra!=null"><td>RA, Dec</td><td class="mono" x-text="`${OP.fmtRA(b.ra, 2)}  ${OP.fmtDec(b.dec, 1)}`"></td></tr>
+              <tr x-show="b.pa!=null"><td>PA (rotdest)</td><td class="mono" x-text="`${OP.fmtNum(b.pa,1)}°` + (b.rotdest!=null && Math.abs(b.rotdest-b.pa)>0.05 ? ` (rotdest ${OP.fmtNum(b.rotdest,1)}°)` : '')"></td></tr>
+              <tr x-show="b.configuration_name"><td>Setup</td><td x-text="b.configuration_name"></td></tr>
+              <tr x-show="b.exposure_summary || b.recipe_name"><td>Exposures</td><td x-text="b.exposure_summary || b.recipe_name"></td></tr>
+              <tr><td>Planned</td><td x-text="`${OP.t(b.start_utc)}–${OP.t(b.end_utc)}` + (OP.timeState().mode!=='utc' ? `  ·  ${OP.t(b.start_utc,{zone:'UTC'})}–${OP.t(b.end_utc,{zone:'UTC'})} UT` : '')"></td></tr>
+              <tr x-show="b.notes"><td>Notes</td><td x-text="b.notes"></td></tr>
+            </table>
+            <div class="row" style="margin-top:6px">
+              <a class="btn sm" x-show="b.target_id" :href="`/api/targets/${b.target_id}/chart.png`" target="_blank">Finding chart</a>
+              <a class="btn sm" x-show="b.ra!=null" :href="OP.legacyUrl(b.ra, b.dec, { marks: [[b.ra, b.dec]] })" target="_blank" rel="noopener">Open in Legacy ↗</a>
+              <button class="sm" x-show="b.ra!=null" @click="copyLine(b)">Copy starlist line</button>
+              <button class="sm" x-show="b.kind==='standard' && b.standard_name" @click="stdLook(b)" title="The reference spectrum with this setup's bands">Reference spectrum</button>
+              <button class="sm" x-show="b.status==='planned'" @click="abort(b)">Couldn't observe</button>
+              <span class="grow"></span>
+              <a class="small" :href="`/runs/${OP.runId}/schedule?night=${nightId}&block=${b.id}`">Edit in the plan →</a>
+            </div>
+          </div>
+        </div>
+      </template>
+      <div class="empty" x-show="!st.blocks.length">Nothing is planned for this night. <a :href="`/runs/${OP.runId}/schedule?night=${nightId}`">Open the plan</a>.</div>
+      <hr class="sep">
+      <div class="muted small" x-text="`${nDone()} of ${st.blocks.length} observations completed`"></div>
+    </div>
+
+    <div>
+      <div class="card" x-show="upNext()">
+        <template x-if="upNext()"><div>
+          <h3>Up next</h3>
+          <div class="big" x-text="upNext().label"></div>
+          <div class="muted small" x-text="`${OP.t(upNext().start_utc)} · ${OP.fmtDur(upNext().duration_s)}` + (upNext().configuration_name ? ' · ' + upNext().configuration_name : '')"></div>
+          <div class="mono small" style="margin-top:6px" x-show="upNext().ra!=null" x-text="`${OP.fmtRA(upNext().ra, 2)}  ${OP.fmtDec(upNext().dec, 1)}` + (upNext().pa != null ? `  PA ${OP.fmtNum(upNext().pa,1)}°` : '')"></div>
+          <template x-if="cur()"><div style="margin-top:8px">
+            <div class="small" x-text="`Airmass now ${OP.fmtNum(cur().airmass_now, 2)} (${OP.fmtNum(cur().alt_now, 0)}° up)` + (cur().airmass_end ? `, ${OP.fmtNum(cur().airmass_end, 2)} at the end if started now` : '')"></div>
+            <template x-for="(m,i) in cur().issues_if_now" :key="i"><div class="msg small warning"><span class="ic">!</span><span x-text="'If started now: ' + OP.msg(m.message)"></span></div></template>
+          </div></template>
+          <div class="msg warning small" x-show="late() > 10"><span class="ic">!</span><span x-text="`${Math.round(late())} min behind the plan`"></span></div>
+          <div class="row" style="margin-top:10px">
+            <button class="sm" x-show="upNext().ra!=null" @click="copyLine(upNext())">Copy starlist line</button>
+            <a class="btn sm" x-show="upNext().target_id" :href="`/api/targets/${upNext().target_id}/chart.png`" target="_blank">Finding chart</a></div>
+        </div></template>
+      </div>
+      <div class="card">
+        <h3>Night notes</h3>
+        <textarea rows="7" placeholder="Seeing, weather, changes to the plan…" x-model="notes" @input.debounce.800ms="saveNotes()"></textarea>
+        <div class="small faint" x-text="saved"></div>
+      </div>
+      <div class="small faint" style="margin-top:8px">Frames go in the <a :href="`/runs/${OP.runId}/log?night=${nightId}`">Observing log</a>.</div>
+    </div>
+  </div>
+  </template>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>OP.run = {{ run | tojson }};
+function tonight() {
+  const run = OP.run, qp = new URLSearchParams(location.search);
+  return {
+    run, nightId: +qp.get("night") || OP.defaultNightId(run.nights), st: null, open: null, now: new Date().toISOString(), notes: "", saved: "", night: null,
+    tonightId: (run.nights.find((n) => n.date === new Date(Date.now() - 12 * 3600e3).toLocaleDateString("en-CA", { timeZone: OP.siteZone })) || {}).id,
+    pick(id) { this.nightId = id; this.open = null; history.replaceState(null, "", `?night=${id}`); Alpine.store("ctx").set({ night_id: id }); this.load(); },
+    async init() { if (this.nightId) await this.load(); setInterval(() => { this.now = new Date().toISOString(); }, 15000); setInterval(() => this.nightId && this.load(), 60000); },
+    async load() {
+      this.st = await OP.get(`/api/runs/${OP.runId}/nights/${this.nightId}/console`);
+      this.night = run.nights.find((n) => n.id === this.nightId);
+      this.notes = (this.night && this.night.notes) || ""; this.now = new Date().toISOString();
+    },
+    idx() { return run.nights.findIndex((n) => n.id === this.nightId); },
+    before() { return this.st && Date.parse(this.now) < Date.parse(this.st.window.start_utc); },
+    outside() { return this.st && (this.before() || Date.parse(this.now) > Date.parse(this.st.window.end_utc)); },
+    lst() { const h = OP.lst(new Date(this.now), OP.siteLon); return `${String(Math.floor(h)).padStart(2, "0")}:${String(Math.floor((h % 1) * 60)).padStart(2, "0")}`; },
+    left() {
+      if (!this.st) return "—"; const n = Date.parse(this.now), a = Date.parse(this.st.window.start_utc), b = Date.parse(this.st.window.end_utc);
+      const s = this.before() ? (a - n) / 1e3 : Math.max(b - n, 0) / 1e3;
+      if (s > 2 * 86400) return `${Math.round(s / 86400)} days`;
+      return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+    },
+    nDone() { return this.st.blocks.filter((b) => b.status === "done").length; },
+    upNext() { return this.st && this.st.blocks.find((b) => b.id === this.st.next_id); },
+    cur() { const c = this.st && this.st.current; return c && this.upNext() && c.block_id === this.upNext().id && c.airmass_now != null ? c : null; },
+    twilightLine() {
+      const tw = this.st && this.st.twilight; if (!tw) return "";
+      const t = (x) => OP.t(x.utc);
+      return `Sunset ${t(tw.sunset)} · 12° ${t(tw.nautical[0])}–${t(tw.nautical[1])} · 18° ${t(tw.astronomical[0])}–${t(tw.astronomical[1])} · sunrise ${t(tw.sunrise)} ${OP.tzLabel(tw.sunset.utc)} · Moon ${Math.round(100 * tw.moon_illumination)}%`;
+    },
+    late() { const b = this.upNext(); return b && !this.outside() ? (Date.parse(this.now) - Date.parse(b.start_utc)) / 60e3 : 0; },
+    async toggle(b) {
+      if (b.status === "done" || b.status === "aborted") await OP.post(`/api/blocks/${b.id}/reopen`);
+      else await OP.post(`/api/blocks/${b.id}/finish`, { status: "done" });
+      await this.load();
+    },
+    async abort(b) { const note = await OP.prompt(`Couldn't observe ${b.label}. What happened? (optional)`, "", { ok: "Mark as not observed" }); if (note === null) return; await OP.post(`/api/blocks/${b.id}/finish`, { status: "aborted", note }); await this.load(); },
+    async stdLook(b) {
+      const d = await OP.get(`/api/standards/${encodeURIComponent(b.standard_name)}/plot.json` + (b.effective_configuration_id ? `?config_id=${b.effective_configuration_id}` : ""));
+      OP.stdLook(b.standard_name, d.bands, d.row, { night_id: this.nightId });
+    },
+    async copyLine(b) {
+      const r = await OP.get(`/api/blocks/${b.id}/starlist_line`);
+      await OP.copy(r.line, `Starlist line for ${b.label} copied`);
+    },
+    async saveNotes() {
+      const r = await OP.patch(`/api/nights/${this.nightId}`, { notes: this.notes, revision: this.night.revision });
+      this.night.revision = r.revision; this.night.notes = this.notes; this.saved = "saved " + OP.t(new Date().toISOString());
+    },
+  };
+}
+</script>
+{% endblock %}

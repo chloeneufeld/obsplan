@@ -1,0 +1,76 @@
+  <div class="datebar">
+    {% if not quick %}
+    <template x-for="(n,i) in run.nights"><button class="tabbtn" :class="nightKey===String(n.id) && 'on'" @click="goNight(n.id)" x-text="`Night ${i+1} · ${n.date}`"></button></template>
+    <span class="vsep"></span>
+    {% endif %}
+    <button class="sm" @click="shiftDate(-1)" title="previous night">◀</button>
+    <input type="date" :value="currentDate()" @change="setDate($event.target.value)" title="any night (local evening date)">
+    <button class="sm" @click="shiftDate(1)" title="next night">▶</button>
+    <button class="sm ghost" @click="setDate(todayLocal())" title="tonight at the observatory">Tonight</button>
+    <span class="grow"></span>
+    <span class="seg" x-show="tab==='airmass'"><button :class="ymode==='airmass' && 'on'" @click="setMode('airmass')">Airmass</button><button :class="ymode==='altitude' && 'on'" @click="setMode('altitude')">Altitude</button></span>
+    <span class="seg"><button :class="tab==='airmass'&&'on'" @click="tab='airmass'; $nextTick(()=>plot())">Plot</button><button :class="tab==='sky'&&'on'" @click="tab='sky'">Sky view</button><button :class="tab==='calendar'&&'on'" @click="tab='calendar'">Calendar</button></span>
+  </div>
+
+  <div x-show="tab!=='calendar'" class="cols" style="grid-template-columns: {{ '1fr' if embedded else '1fr 300px' }}; align-items:start">
+    <div class="{{ '' if embedded else 'card' }}">
+      <div x-show="tab==='airmass'"><div id="amplot" class="plot" style="height:{{ '360px' if embedded else '430px' }}"></div>
+        <div class="small faint" x-show="v.limits" x-text="limitNote()"></div></div>
+      <div x-show="tab==='sky'" style="display:grid;place-items:center"><svg id="skyview" viewBox="-230 -230 460 460" style="width:min(100%,520px)" x-html="skySvg()"></svg>
+        <div class="small faint">Zenith at center, north up, east left · rings at 30° and 60° · dashed: max airmass · red: telescope pointing limit</div></div>
+      <div class="cursorbar"><input id="vcursor" class="cursor-range" type="range" min="0" :max="(v.times_utc||[]).length-1" x-model.number="cursor" @input="moveCursor()"
+        :style="tab==='sky' ? 'margin-left:0;width:100%' : ''"></div>
+      <div class="row small" style="margin-top:2px"><span class="muted">Time cursor</span><span class="grow"></span><b class="mono" x-text="cursorLabel()"></b></div>
+    </div>
+    {% if not embedded %}
+    <div class="card">
+      {% if quick %}
+      <h3>Targets</h3>
+      <textarea rows="7" x-model="text" @input.debounce.900ms="saveText(); load()" style="width:100%;font-size:12px" class="mono"
+        placeholder="One per line: a name (looked up in NED), or name RA Dec, e.g.&#10;NGC 4214&#10;NGC4449 12:28:11.1 +44:05:37&#10;myfield 150.1 2.2"></textarea>
+      <template x-for="m in (v.issues||[])"><div class="msg warning small"><span class="ic">!</span><span x-text="m"></span></div></template>
+      <hr class="sep">
+      {% else %}
+      <h3>Targets</h3>
+      {% endif %}
+      <div class="row small" style="margin-bottom:6px"><button class="sm ghost" @click="selAll(true)">all</button><button class="sm ghost" @click="selAll(false)">none</button>
+        <select x-model="sortKey" class="small"><option value="transit">sort: when highest</option><option value="name">name</option><option value="hours">usable hours</option><option value="priority">priority</option></select></div>
+      <template x-for="t in sorted()" :key="t.name">
+        <div class="row" style="padding:3px 0;border-bottom:1px solid var(--border);gap:6px">
+          <input type="checkbox" :checked="shown[t.name]" @change="shown[t.name]=$event.target.checked; plot()">
+          <span class="dot" :style="`background:${t.color||'#888'}`"></span>
+          <template x-if="t.id && !quick"><a style="flex:1" :href="`/runs/${OP.runId}/targets/${t.id}`" x-text="t.name" :style="t.name===ctxName() ? 'font-weight:700' : ''" title="open its page"></a></template>
+          <template x-if="!t.id || quick"><span style="flex:1" x-text="t.name"></span></template>
+          <span class="mono small" x-text="amAt(t)"></span>
+          <span class="small" :class="statusAt(t).c" x-text="statusAt(t).l" style="width:78px;text-align:right"></span>
+        </div>
+      </template>
+    </div>
+    {% endif %}
+  </div>
+
+  {% if not embedded %}
+  <div class="card" x-show="tab!=='calendar'" style="margin-top:12px">
+    <h3>Observable windows</h3>
+    <table class="t">
+      <thead><tr><th></th><th>Target</th>{% if not quick %}<th class="num">Prio</th>{% endif %}<th title="when it is highest in the sky">Highest at</th><th class="num" title="airmass when highest (1 = straight up; lower is better)">Airmass then</th><th class="num" title="lowest airmass while it is dark">Best airmass</th><th class="num">Usable h</th><th>Windows (<span x-text="OP.tzLabel()"></span>)</th><th>Notes</th></tr></thead>
+      <tbody><template x-for="t in sorted()" :key="t.name"><tr>
+        <td><span class="dot" :style="`background:${t.color||'#888'}`"></span></td><td>{% if not quick %}<a x-show="t.id" :href="`/runs/${OP.runId}/targets/${t.id}`" x-text="t.name"></a><span x-show="!t.id" x-text="t.name"></span>{% else %}<span x-text="t.name"></span>{% endif %}</td>{% if not quick %}<td class="num" x-text="t.priority ?? ''"></td>{% endif %}
+        <td x-text="t.transit_utc ? OP.t(t.transit_utc) : '—'"></td><td class="num" x-text="OP.fmtNum(t.transit_airmass,2)"></td><td class="num" x-text="OP.fmtNum(t.best_airmass,2)"></td>
+        <td class="num" x-text="OP.fmtNum(t.usable_hours,2)"></td>
+        <td class="mono small" x-text="t.intervals.map(i=>OP.t(i.start)+'–'+OP.t(i.end)).join(', ') || '—'"></td>
+        <td class="small muted" x-text="t.reasons.map(OP.msg).join('; ')"></td></tr></template></tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  <div x-show="tab==='calendar'" class="card">
+    <div class="row"><label class="inline">Start <input type="date" x-model="cal.start"></label><label class="inline">Days <input type="number" x-model.number="cal.days" style="width:60px"></label>
+      <label class="inline">every <input type="number" x-model.number="cal.every" style="width:50px"> d</label><button @click="loadCal()" :disabled="cal.busy" x-text="cal.busy ? 'Computing…' : 'Compute'"></button>
+      <span class="small muted">Hours each target is observable per night.</span></div>
+    <div class="scroll" style="margin-top:10px" x-show="cal.data">
+      <table class="t small"><thead><tr><th>Target</th><template x-for="d in (cal.data||{}).dates||[]"><th class="num" x-text="d.slice(5)"></th></template></tr></thead>
+        <tbody><template x-for="r in (cal.data||{}).targets||[]"><tr><td x-text="r.name"></td>
+          <template x-for="h in r.hours"><td class="num" :style="`background:color-mix(in srgb, var(--ok) ${Math.min(100, h*10)}%, transparent)`" x-text="h ? h.toFixed(1) : ''"></td></template></tr></template></tbody></table>
+    </div>
+  </div>

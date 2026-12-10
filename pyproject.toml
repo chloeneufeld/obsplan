@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "obsplan"
+version = "0.10.0"
+description = "Local-first observing planner for Keck/KCWI: visibility, Legacy Survey finding charts, IFU pointings, standards, scheduling and starlists."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.24",
+  "astropy>=6.0",
+  "astroquery>=0.4.7",
+  "matplotlib>=3.7",
+  "requests>=2.28",
+  "truststore>=0.9",       # HTTPS uses your computer's certificates (university/VPN networks that re-sign traffic)
+  "pyyaml>=6.0",
+  "sqlalchemy>=2.0",
+  "alembic>=1.12",         # database upgrades between versions
+  "pydantic>=2.0",
+  "fastapi>=0.110",
+  "uvicorn>=0.27",
+  "jinja2>=3.1",
+  "python-multipart>=0.0.9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "httpx>=0.27", "astroplan>=0.9"]
+
+[project.scripts]
+obsplan = "obsplan.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+obsplan = [
+  "instruments/kcwi/*.yaml",
+  "instruments/kcwi/data/*",
+  "instruments/kcwi/data/stds_png/*",
+  "observatories/*.yaml",
+  "examples/demo/*",
+  "web/static/img/*",
+  "web/templates/*.html",
+  "web/templates/pages/*.html",
+  "web/templates/partials/*.html",
+  "web/templates/print/*.html",
+  "project/migrations/*.py",
+  "project/migrations/script.py.mako",
+  "project/migrations/versions/*.py",
+  "web/static/css/*",
+  "web/static/js/*",
+  "web/static/vendor/*",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning", "ignore:.*dubious year.*", "ignore:.*IERS.*"]

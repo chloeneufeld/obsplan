@@ -1,0 +1,253 @@
+# KCWI + KCRM instrument definition used by obsplan.
+#
+# Every number here was transcribed from the official configuration page on
+# the date below.  Values flagged `verified: false` are either marked
+# "lab-measured / forthcoming" by Keck, internally inconsistent on that page,
+# or are planning conventions that must be confirmed by the observer.
+# Edit this file (and bump `version`) when Keck updates the page; existing
+# runs keep the version they were planned with.
+
+instrument: kcwi
+name: Keck Cosmic Web Imager (KCWI) + Keck Cosmic Reionization Mapper (KCRM)
+telescope: keck2
+version: "2026.12.08"
+sources:
+  configurations: https://www2.keck.hawaii.edu/inst/kcwi/configurations.html
+  drp_calibration: https://kcwi-drp.readthedocs.io/en/latest/calibration.html
+  drp_standards: https://github.com/Keck-DataReductionPipelines/KCWI_DRP/tree/master/kcwidrp/data/stds
+  starlist_format: https://www2.keck.hawaii.edu/observing/starlist.html
+verified_on: "2026-12-08"
+applicability: "Configuration page as retrieved 2026-12-08 (red values lab-measured, pending on-sky update)"
+
+# ---------------------------------------------------------------- provenance
+# One record per planning-relevant parameter.  source_type: official_documentation |
+# lab_measurement | observer_code | planning_default | assumption.  empirical_validation:
+# pending | passed (set to passed only after checking against real data).
+provenance:
+  - {parameter: "Slicer field sizes (33/16.5/8.4 x 20.4 arcsec)", source_type: official_documentation, status: documented,
+     last_checked: "2026-12-08", applicable: "current", empirical_validation: pending, uncertainty: "page text vs table differ by ~0.04 arcsec in slice width",
+     source: "https://www2.keck.hawaii.edu/inst/kcwi/configurations.html"}
+  - {parameter: "Footprint orientation: slice axis PA = rotdest (rotmode=pa)", source_type: observer_verification, status: verified,
+     last_checked: "2026-12-08", applicable: "all", empirical_validation: passed, uncertainty: "",
+     source: "confirmed by the observer on reduced KCWI data (2026-12-08); re-check any time with `obsplan verify-pa CUBE.fits`"}
+  - {parameter: "Blue grating ranges and resolving powers", source_type: official_documentation, status: documented,
+     last_checked: "2026-12-08", applicable: "current", empirical_validation: pending, uncertainty: "bandpass edges modeled as centered mean width",
+     source: "https://www2.keck.hawaii.edu/inst/kcwi/configurations.html"}
+  - {parameter: "Red (KCRM) grating ranges and resolving powers", source_type: lab_measurement, status: lab,
+     last_checked: "2026-12-08", applicable: "current", empirical_validation: pending, uncertainty: "R are lower limits; edges interpolated between Keck's examples",
+     source: "https://www2.keck.hawaii.edu/inst/kcwi/configurations.html"}
+  - {parameter: "Wavelength convention (air)", source_type: assumption, status: assumed, last_checked: "2026-12-08",
+     applicable: "all", empirical_validation: pending, uncertainty: "depends on DRP settings (CTYPE3 AWAV = air, WAVE = vacuum)", source: ""}
+  - {parameter: "Overheads (acquisition, readout, configuration changes)", source_type: official_documentation, status: documented,
+     last_checked: "2026-12-09", applicable: "current", empirical_validation: passed, uncertainty: "acquisition 0.5-5 min (5 used); slew and sky offset are assumptions",
+     source: "https://www2.keck.hawaii.edu/inst/kcwi/overheads_estimated.html"}
+  - {parameter: "Afternoon calibration counts and exposure times", source_type: official_documentation, status: documented, last_checked: "2026-12-09",
+     applicable: "current", empirical_validation: passed, uncertainty: "ranges taken at their upper value", source: "https://www2.keck.hawaii.edu/inst/kcwi/overheads_estimated.html", affects_planning: false}
+
+# ---------------------------------------------------------------- geometry
+# The field is `slice_length` (along each slice, identical for all slicers)
+# by `across` (perpendicular to the slices = n_slices x slice width).
+geometry:
+  slice_length_arcsec: 20.4
+  # Position-angle convention used to draw footprints and write rotdest.
+  # "slice_axis": rotdest/PA is the east-of-north angle of the 20.4" slice
+  # direction (the long axis of each slice), as in common KCWI planning scripts
+  # (a photutils rectangle of width 20.4" at theta=PA); verified on reduced cubes.
+  pa_reference_axis: slice_axis
+  # Three quantities kept distinct in the code:
+  #   sky PA of the slice axis (what you design, deg E of N)
+  #   rotdest (what the starlist commands, rotmode=pa)
+  #   footprint long-axis orientation (what is drawn)
+  # rotdest = rotdest_sign * slice_axis_pa + rotdest_offset_deg   (mod 360)
+  rotdest_offset_deg: 0.0
+  rotdest_sign: 1
+  pa_convention_verified: true
+  pa_convention_note: >-
+    PA is the east-of-north direction of the 20.4" slice axis and equals
+    rotdest with rotmode=pa. Verified by the observer on reduced KCWI data
+    (2026-12-08); `obsplan verify-pa CUBE.fits` re-checks it.
+
+slicers:
+  large:
+    label: Large
+    across_arcsec: 33.0
+    slice_width_arcsec: 1.35
+    spatial_sampling_arcsec: 1.39
+    relative_resolution: 1
+    verified: true
+    note: "Page text gives 1.39\" slice width and '20 arcsec' length; table gives 1.35\" x 20.4\"."
+  medium:
+    label: Medium
+    across_arcsec: 16.5
+    slice_width_arcsec: 0.69
+    spatial_sampling_arcsec: 0.70
+    relative_resolution: 2
+    verified: true
+    note: "Page text gives 0.7\"; table 0.69\"."
+  small:
+    label: Small
+    across_arcsec: 8.4
+    slice_width_arcsec: 0.35
+    spatial_sampling_arcsec: 0.35
+    relative_resolution: 4
+    verified: true
+
+# ---------------------------------------------------------------- spectral
+dichroic_cut_angstrom: 5600     # blue throughput minimal above, red below
+wavelength_convention: air       # KCWI DRP wavelength solutions are in air (verify for your reduction)
+
+blue_gratings:
+  BL:
+    resolving_power: {large: 900, medium: 1800, small: 3600}
+    dispersion_A_per_pix: 0.563
+    total_range: [3500, 5600]
+    instantaneous_A: [2000, 2000]
+    nas_bandpass_A: 500
+    verified: true
+    pwave_offset_A: -300      # grating peak (PwaveB) 300 A below the central wavelength, e.g. CwaveB 4550 -> PwaveB 4250
+  BM:
+    resolving_power: {large: 2000, medium: 4000, small: 8000}
+    dispersion_A_per_pix: 0.24
+    total_range: [3500, 5500]
+    instantaneous_A: [800, 900]
+    nas_bandpass_A: 210
+    verified: true
+  BH1:
+    resolving_power: {large: 4500, medium: 9000, small: 18000}
+    dispersion_A_per_pix: 0.09
+    total_range: [3500, 4100]
+    instantaneous_A: [400, 400]
+    nas_bandpass_A: 100
+    verified: false
+    note: "Listed as newly available, specs forthcoming."
+  BH2:
+    resolving_power: {large: 4500, medium: 9000, small: 18000}
+    dispersion_A_per_pix: 0.111
+    total_range: [4000, 4800]
+    instantaneous_A: [370, 440]
+    nas_bandpass_A: 100
+    verified: true
+  BH3:
+    resolving_power: {large: 4500, medium: 9000, small: 18000}
+    dispersion_A_per_pix: 0.129
+    total_range: [4700, 5600]
+    instantaneous_A: [470, 530]
+    nas_bandpass_A: 120
+    verified: true
+    note: "Lower throughput than the other gratings."
+
+# Red (KCRM) gratings: resolving powers are lower limits ('>') and every value
+# is lab-measured.  `examples` are the page's central-wavelength -> range
+# pairs; the planner interpolates the band edges linearly between them.
+red_gratings:
+  RL:
+    resolving_power: {large: 500, medium: 1000, small: 2000}
+    resolving_power_is_lower_limit: true
+    dispersion_A_per_pix: 0.92
+    total_range: [5400, 10800]
+    examples: [[7150, 5600, 8850], [8950, 7070, 10810]]
+    verified: false
+  RM1:
+    resolving_power: {large: 1400, medium: 2800, small: 5600}
+    resolving_power_is_lower_limit: true
+    dispersion_A_per_pix: 0.355
+    total_range: [5500, 8600]
+    examples: [[7250, 6530, 7930], [7760, 7150, 8410]]
+    verified: false
+  RM2:
+    resolving_power: {large: 1400, medium: 2800, small: 5600}
+    resolving_power_is_lower_limit: true
+    dispersion_A_per_pix: 0.50
+    total_range: [6700, 10800]
+    examples: [[7750, 6760, 8770], [9750, 8940, 10700]]
+    verified: false
+  RH1:
+    resolving_power: {large: 3250, medium: 6500, small: 13000}
+    resolving_power_is_lower_limit: true
+    dispersion_A_per_pix: 0.162
+    total_range: [5500, 6800]
+    examples: [[5840, 5505, 6140], [6520, 6240, 6800]]
+    verified: false
+  RH2:
+    resolving_power: {large: 3250, medium: 6500, small: 13000}
+    resolving_power_is_lower_limit: true
+    dispersion_A_per_pix: 0.19
+    total_range: [6300, 7800]
+    examples: [[6880, 6490, 7220], [7750, 7405, 8045]]
+    verified: false
+  RH3:
+    resolving_power: {large: 3250, medium: 6500, small: 13000}
+    resolving_power_is_lower_limit: true
+    dispersion_A_per_pix: 0.223
+    total_range: [7700, 9500]
+    examples: [[8010, 7550, 8410], [9040, 8630, 9380]]
+    verified: false
+  RH4:
+    resolving_power: {large: 3250, medium: 6500, small: 13000}
+    resolving_power_is_lower_limit: true
+    dispersion_A_per_pix: 0.305
+    total_range: [9200, 10800]
+    examples: [[9290, 8720, 9740], [10500, 10040, 10870]]
+    verified: false
+    note: "Dispersion given as 0.28-0.33 A/pix; midpoint used."
+
+nod_and_shuffle:
+  blue_available: true
+  red_available: false
+  note: "NAS mask blocks the upper and lower thirds of the detector; red NAS not offered as of 2023B."
+
+binning_options: ["1x1", "2x2"]
+binning_note: "The configuration page only mentions unbinned pixels; binning availability is an observer choice to confirm."
+
+# ---------------------------------------------------------------- overheads
+# From Keck's "KCWI estimated overheads" page (overheads_url) unless marked
+# "assumption" -- that page does not list slew, offsets or rotator moves.
+overheads_url: https://www2.keck.hawaii.edu/inst/kcwi/overheads_estimated.html
+overheads_estimate:
+  verified: true
+  checked: "2026-12-09"
+  acquisition_s: 120          # Keck: target acquisition 0.5-5 min; 2 min is typical (set your own per preset)
+  slew_s: 120                 # assumption: slew + rotator settle; it overlaps the last readout of the previous target
+  offset_to_sky_s: 60         # assumption: offset to a nearby sky field (each way)
+  # readout per exposure, seconds [1x1, 2x2]
+  blue_readout_modes:
+    dual_slow:   {label: "Dual amp, slow", s: [170, 53], note: "most common"}
+    single_slow: {label: "Single amp, slow", s: [337, 106], note: ""}
+    quad_slow:   {label: "Quad amp, slow", s: [85, 27], note: "Keck: DO NOT USE (especially with nod & shuffle)"}
+    single_fast: {label: "Single amp, fast", s: [75, 25], note: "Keck: setup only (read noise 5 e-)"}
+    dual_fast:   {label: "Dual amp, fast", s: [38, 13], note: "Keck: setup only (read noise 5 e-)"}
+    quad_fast:   {label: "Quad amp, fast", s: [19, 7], note: "Keck: not recommended (read noise 5 e-)"}
+  red_readout_modes:
+    dual_slow:   {label: "Dual amp, slow", s: [90, 30], note: ""}
+  red_erase_s: 13             # Keck: red pre-exposure erase (binning dependence not yet checked)
+  configuration_change_s: 300 # blue grating exchange (the slowest single change)
+  # configuration changes (s); mechanisms on both arms move together, so the largest item is used
+  transitions:
+    slicer_station_s: 60       # Keck: 60 s between each station, in the order below
+    slicer_stations: [small, medium, fpc, large]
+    blue_grating_s: 300        # Keck: blue grating exchange and rotation 5 min
+    red_grating_s: 120         # Keck: red grating exchange and rotation 2 min
+    blue_cwave_s: 90           # Keck: blue camera rotation ~90 s (same grating, new wavelength)
+    red_cwave_s: 30            # Keck: red camera rotation ~30 s
+    binning_s: 60              # assumption
+  nas_settle_s_per_nod: 15     # Keck: 10-20 s settling per nod
+  standard_star_block_s: 900   # assumption: acquisition + short exposure(s)
+
+# ---------------------------------------------------------------- calibrations
+# Keck's estimated-overheads page: each set is run by the CAL script (3 min +
+# exposures + readouts); exposure times are multiplied by the slicer factor.
+# Ranges on Keck's page are given as the upper value.
+calibrations_typical:
+  verified: true
+  cal_script_s: 180
+  slicer_factor: {large: 1, medium: 2, small: 16}
+  per_configuration:
+    - {type: bias, count: 7, blue_n: 7, red_n: 7, blue_s: {BL: 0, BM: 0, BH: 0}, red_s: {RL: 0, RM: 0, RH: 0}}
+    - {type: arc_FeAr, count: 1, blue_n: 1, red_n: 3, blue_s: {BL: 10, BM: 20, BH: 40}, red_s: {RL: 2.5, RM: 10, RH: 150}}
+    - {type: arc_ThAr, count: 1, blue_n: 1, red_n: 3, blue_s: {BL: 20, BM: 40, BH: 60}, red_s: {RL: 2.5, RM: 15, RH: 150}}
+    - {type: continuum_flat, count: 6, blue_n: 6, red_n: 6, blue_s: {BL: 0.5, BM: 1, BH: 3}, red_s: {RL: 2.5, RM: 5, RH: 30}}
+    - {type: continuum_bars, count: 1, blue_n: 1, red_n: 3, blue_s: {BL: 0.5, BM: 1, BH: 3}, red_s: {RL: 2.5, RM: 5, RH: 30}}
+    - {type: dome_flat, count: 3, blue_n: 3, red_n: 3, blue_s: {BL: 6, BM: 20, BH: 60}, red_s: {RL: 10, RM: 30, RH: 100}}
+  per_night:
+    - {type: twilight_flat, count: 0, note: "optional; useful for illumination correction"}
+  standards_per_configuration: 1
