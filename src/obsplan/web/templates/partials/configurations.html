@@ -7,7 +7,7 @@
       <template x-for="c in configs" :key="c.id">
         <div class="tree"><div class="t" :class="cur && cur.id===c.id && 'on'" @click="pick(c)">
           <span style="flex:1" x-text="c.name"></span><span class="pill ok" x-show="c.is_default">default</span>
-          <span class="pill err" x-show="!c.validation.ok">invalid</span><span class="faint small" x-text="'r'+c.revision_number"></span></div></div>
+          <span class="pill err" x-show="!c.validation.ok">invalid</span></div></div>
       </template>
     </div>
 
@@ -21,7 +21,7 @@
             <button class="sm" @click="setDefault()" :disabled="!cur || cur.is_default">Make default</button>
             <button class="sm danger" @click="removePreset()" :disabled="!cur || configs.length < 2" title="pointings and planned blocks move to another setup">Delete</button>
             <button class="sm" @click="saveAsNew()">Save as new setup</button>
-            <button class="sm primary" @click="saveRevision()" :disabled="!dirty || !cur">Save revision</button></div>
+            <button class="sm primary" @click="saveRevision()" :disabled="!dirty || !cur">Save changes</button></div>
           <div class="grid4" style="margin-top:10px" @change="dirty=true; refresh()">
             <label class="f">Slicer<select x-model="p.slicer"><template x-for="(s,k) in defn.slicers"><option :value="k" x-text="s.label + ` (${s.across_arcsec}″×${defn.geometry.slice_length_arcsec}″)`" :selected="k===p.slicer"></option></template></select></label>
             <label class="f">Binning<select x-model="p.binning"><template x-for="b in defn.binning"><option x-text="b" :selected="b===p.binning"></option></template></select></label>

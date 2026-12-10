@@ -55,7 +55,7 @@ function configPage() {
     },
     async saveRevision() {
       const r = await OP.post(`/api/configurations/${this.cur.id}/revise`, { params: this.params(), name: this.draft.name });
-      this.dirty = false; await this.reloadList(r.id); OP.toast(`Saved revision ${r.revision_number}; pointings and unlocked blocks now use it`, "ok");
+      this.dirty = false; await this.reloadList(r.id); OP.toast(`Saved; pointings and unlocked blocks now use it`, "ok");
     },
     async saveAsNew() {
       const r = await OP.post(`/api/runs/${OP.runId}/configurations`, { name: this.draft.name + (this.cur && this.draft.name === this.cur.name ? " (copy)" : ""), params: this.params() });

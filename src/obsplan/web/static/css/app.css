@@ -196,6 +196,13 @@ details.fold.flush { margin-top: 0; }
 
 .stat { background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 10px 14px; }
 
+/* a clickable row in a list of things to pick from (setups, presets, a target's pointings) */
+.ptrow, .tree .t { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.ptrow:hover, .tree .t:hover { background: var(--shade); }
+.ptrow.on, .tree .t.on { background: var(--shade-2); }
+.tree .t.on { box-shadow: inset 2px 0 0 var(--accent); }
+.tree { margin-top: 2px; }
+
 /* overview */
 a.stat-link { color: inherit; text-decoration: none; border-radius: 8px; padding: 4px 6px; margin: -4px -6px; }
 a.stat-link:hover { background: var(--shade); }
@@ -255,8 +262,6 @@ svg.vstrip { height: 22px; display: block; flex: none; }
 .pane-h { padding: 8px 10px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 6px; min-height: 45px; }
 .pane-b { padding: 12px; }
 .pane-b textarea { font-family: var(--font); }
-.ptrow { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
-.ptrow:hover { background: var(--shade); } .ptrow.on { background: var(--shade-2); }
 .exed { display: flex; flex-direction: column; gap: 6px; }
 .exrow { display: flex; align-items: center; gap: 6px; }
 .exrow .lbl { width: 40px; color: var(--muted); font-size: 12px; flex: none; }
