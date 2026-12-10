@@ -43,10 +43,11 @@ def night_plan(p, run_id, night_id, schedule_id=None) -> dict:
                          dec=format_dec(b["dec"], precision=1, plus=True) if b.get("dec") is not None else "",
                          pa=b.get("pa"), rotdest=b.get("rotdest"), config=b.get("configuration_name") or "",
                          exposures=b.get("exposure_summary") or b.get("recipe_name") or "",
-                         steps=[f"{i}. {s['label']}: " + ", ".join(x for x in (s["blue"] and f"B {s['blue']}", s["red"] and f"R {s['red']}") if x)
+                         steps=[f"{i}. {s['label']}: " + ", ".join(x for x in (s["blue"] and f"B {s['blue']}", s["red"] and f"R {s['red']}",
+                                                                              s.get("dither") and f"dither {s.get('dither_sky') or s['dither']}") if x)
                                 for i, s in enumerate((b.get("estimate") or {}).get("steps") or [], 1)],
                          airmass=" → ".join(f"{a:.2f}" for a in (am0, am1) if a is not None),
-                         notes=b.get("notes") or "", target_id=b.get("target_id")))
+                         notes=" · ".join(x for x in (b.get("recipe_notes"), b.get("notes")) if x), target_id=b.get("target_id")))
     T = lambda t: dict(local=_fmt(t, tz), ut=_fmt(t, utc))
     times = dict(sunset=T(nt.sunset), civil_end=T(nt.civil[0]), nautical_end=T(nt.nautical[0]),
                  astro_end=T(nt.astronomical[0]), astro_start=T(nt.astronomical[1]), nautical_start=T(nt.nautical[1]),

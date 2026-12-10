@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass
 from functools import cached_property
 from pathlib import Path
 
+import math
 import yaml
 
 from ..base import Validation
@@ -107,12 +108,21 @@ def recipe_steps(params: dict) -> list[dict]:
 
     A step is one stop in the sequence at a pointing: ``label``, ``kind`` ("science" or "sky"), and for each arm a
     number of exposures and their length (``blue_n`` x ``blue_s``, ``red_n`` x ``red_s``; 0 means the arm takes nothing).
+    A science step may carry a dither, ``dither_a`` and ``dither_b`` in arcsec from the pointing center: east and north
+    when the preset's ``dither_frame`` is "sky" (the default), along and across the slices when it is "slicer".
     """
     def num(s, k):
         try:
             return max(float(s.get(k) or 0), 0.0)
         except (TypeError, ValueError):
             return 0.0
+
+    def signed(s, k):
+        try:
+            return float(s.get(k) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    frame = "slicer" if (params or {}).get("dither_frame") == "slicer" else "sky"
     out = []
     for i, s in enumerate((params or {}).get("steps") or []):
         if not isinstance(s, dict):
@@ -123,8 +133,29 @@ def recipe_steps(params: dict) -> list[dict]:
         for arm in ("blue", "red"):                      # "1 x 0 s" and "0 x 60 s" both mean: nothing on this arm
             if not st[f"{arm}_n"] or not st[f"{arm}_s"]:
                 st[f"{arm}_n"], st[f"{arm}_s"] = 0, 0.0
+        a, b = (signed(s, "dither_a"), signed(s, "dither_b")) if kind == "science" else (0.0, 0.0)
+        st.update(dither_a=a, dither_b=b, dither_frame=frame, dither=dither_text(a, b, frame))
         out.append(st)
     return out
+
+
+def dither_text(a: float, b: float, frame: str = "sky") -> str:
+    """``1.5″ E, 0.5″ S`` (sky frame) or ``2″ along, -0.7″ across`` (slicer frame); empty for no dither."""
+    if not a and not b:
+        return ""
+    if frame == "slicer":
+        return ", ".join(f"{v:g}″ {w}" for v, w in ((a, "along"), (b, "across")) if v)
+    return ", ".join(f"{abs(v):g}″ {pos if v > 0 else neg}" for v, pos, neg in ((a, "E", "W"), (b, "N", "S")) if v)
+
+
+def dither_east_north(a: float, b: float, frame: str, pa_deg: float) -> tuple[float, float]:
+    """A dither as arcsec east and north.  In the slicer frame, "along" is the slice axis (the direction of the
+    position angle) and "across" is 90 degrees clockwise from it as drawn north-up, east-left -- the same axes the
+    mosaic tool uses."""
+    if frame != "slicer":
+        return a, b
+    t = math.radians(pa_deg or 0.0)
+    return a * math.sin(t) + b * math.cos(t), a * math.cos(t) - b * math.sin(t)
 
 
 def _arm_text(n: int, t: float) -> str:
@@ -303,6 +334,8 @@ class KCWI:
     normalize_recipe = staticmethod(normalize_recipe)
     exposure_summary = staticmethod(exposure_summary)
     recipe_steps = staticmethod(recipe_steps)
+    dither_text = staticmethod(dither_text)
+    dither_east_north = staticmethod(dither_east_north)
     sky_patterns = SKY_PATTERNS
 
     def estimate(self, recipe: dict, config=None, repeats: int | None = None) -> dict:
@@ -343,9 +376,10 @@ class KCWI:
         slew = float(oh.get("slew_s", 0))
         acq_default = float(oh["acquisition_s"]) + max(0.0, slew - last_ro)
         acq = float(r.get("acquisition_s") if r.get("acquisition_s") not in (None, "") else acq_default)
+        allowance = max(float(r.get("allowance_s") or 0), 0.0)       # per step: saturation checks, guider settling, ...
         steps = recipe_steps(r)
         if steps:
-            return self._estimate_steps(steps, R, has_blue, has_red, rob, ror, acq, offset_s, float(r.get("extra_s", 0) or 0),
+            return self._estimate_steps(steps, R, has_blue, has_red, rob, ror, acq, offset_s, float(r.get("extra_s", 0) or 0), allowance,
                                         dict(readout_blue_s=rob, readout_red_s=ror, offset_s=offset_s, acquisition_s=acq,
                                              acquisition_default_s=acq_default, acquisition_keck_s=float(oh["acquisition_s"]),
                                              slew_s=slew, slew_hidden_s=min(slew, last_ro), readout_blue_mode=ro["blue_mode"],
@@ -370,7 +404,8 @@ class KCWI:
         V = seq.count("sky")
         sky_visit_s = sky_exp_s + 2 * offset_s
         extra = float(r.get("extra_s", 0) or 0)
-        total = acq + R * block_s + V * sky_visit_s + extra
+        allow = allowance * len(seq)                                             # one allowance per block and per sky visit
+        total = acq + R * block_s + V * sky_visit_s + extra + allow
         science_elapsed = R * block_s
         sky_elapsed = V * sky_exp_s
         offsets = V * 2 * offset_s
@@ -379,11 +414,13 @@ class KCWI:
         readout = (science_elapsed - shutter - (R * float(r["overhead_s"]) if simple else 0.0)) + (sky_elapsed - sky_shutter)
         # what the time is made of, for display: exposures + readouts + sky + offsets + acquisition (+ fixed overhead)
         parts = [("exposures", shutter), ("readout", readout), ("sky", sky_shutter), ("offsets to sky", offsets),
-                 ("acquisition", acq), ("per-block overhead", R * float(r["overhead_s"]) if simple else 0.0), ("extra", extra)]
+                 ("acquisition", acq), ("per-block overhead", R * float(r["overhead_s"]) if simple else 0.0),
+                 ("allowance", allow), ("extra", extra)]
         return dict(
             parts=[dict(label=k, s=round(v, 1)) for k, v in parts if v > 0.05],
             total_s=round(total, 1),
             repeats=R, sky_visits=V, sequence=seq, block_s=round(block_s, 1), sky_visit_s=round(sky_visit_s, 1),
+            allowance_s=round(allow, 1),
             breakdown=dict(acquisition_s=acq, science_elapsed_s=science_elapsed, sky_elapsed_s=sky_elapsed,
                            offsets_s=offsets, overhead_s=R * float(r["overhead_s"]) if simple else 0.0, extra_s=extra),
             overhead_total_s=round(total - R * max(b_open, r_open) - V * max(sb_open, sr_open), 1),
@@ -398,7 +435,7 @@ class KCWI:
         )
 
     @staticmethod
-    def _estimate_steps(steps, R, has_blue, has_red, rob, ror, acq, offset_s, extra, assumptions) -> dict:
+    def _estimate_steps(steps, R, has_blue, has_red, rob, ror, acq, offset_s, extra, allowance, assumptions) -> dict:
         """Time for a step-by-step preset.  The arms expose together, so a step lasts as long as its longer arm
         (exposures plus a readout each).  Consecutive sky steps are one visit to the sky position: an offset there
         and one back.  ``R`` repeats the whole list."""
@@ -411,7 +448,8 @@ class KCWI:
             opened = max(b_open, r_open)
             sky = s["kind"] == "sky"
             rows.append(dict(label=s["label"], kind=s["kind"], blue=_arm_text(bn, s["blue_s"]), red=_arm_text(rn, s["red_s"]),
-                             s=round(t, 1)))
+                             s=round(t, 1), dither=s["dither"], dither_a=s["dither_a"], dither_b=s["dither_b"],
+                             dither_frame=s["dither_frame"]))
             tot["sky_open" if sky else "sci_open"] += opened
             tot["readout"] += t - opened
             tot["sky_blue" if sky else "blue"] += b_open
@@ -421,12 +459,13 @@ class KCWI:
             prev = s["kind"]
         one = sum(x["s"] for x in rows)
         offsets = R * visits * 2 * offset_s
-        total = acq + R * one + offsets + extra
+        allow = R * len(rows) * allowance
+        total = acq + R * one + offsets + allow + extra
         parts = [("exposures", R * tot["sci_open"]), ("readout", R * tot["readout"]), ("sky", R * tot["sky_open"]),
-                 ("offsets to sky", offsets), ("acquisition", acq), ("extra", extra)]
+                 ("offsets to sky", offsets), ("acquisition", acq), ("allowance", allow), ("extra", extra)]
         return dict(
             parts=[dict(label=k, s=round(v, 1)) for k, v in parts if v > 0.05],
-            total_s=round(total, 1), steps=rows, steps_s=round(one, 1),
+            total_s=round(total, 1), steps=rows, steps_s=round(one, 1), allowance_s=round(allow, 1),
             repeats=R, sky_visits=R * visits, sequence=["sky" if s["kind"] == "sky" else "block" for s in steps] * R,
             block_s=round(one, 1), sky_visit_s=0.0,
             breakdown=dict(acquisition_s=acq, science_elapsed_s=R * (one - sum(x["s"] for x in rows if x["kind"] == "sky")),

@@ -201,10 +201,16 @@ details.advanced[open] > summary { color: var(--text); margin-bottom: 4px; }
 table.steps th { position: static; }
 table.steps td { padding: 5px 8px; }
 table.steps td.num { white-space: nowrap; }
-table.steps td > input:not([type=number]) { width: 100%; min-width: 110px; }
+table.steps td > input:not([type=number]) { width: 100%; min-width: 96px; }
+table.steps td, table.steps th { padding-left: 5px; padding-right: 5px; }
+table.steps td > select { padding-right: 22px; }
+table.steps td .sm.ghost { padding: 2px 5px; }
 table.steps td.nx { white-space: nowrap; color: var(--faint); }
 table.steps td.nx input { width: 62px; margin: 0 4px; }
 table.steps td.nx input:first-child { width: 48px; margin-left: 0; }
+table.steps td.dz input, table.steps td.dz input:first-child { width: 62px; margin: 0 4px 0 0; }
+table.steps td.dz input::-webkit-inner-spin-button { display: none; }
+table.steps th select.xsel { min-height: 20px; padding: 0 20px 0 6px; font-size: 11px; margin-left: 4px; background-position: right 9px center, right 5px center; }
 table.steps tfoot td { border-bottom: 0; padding-top: 6px; }
 table.steps.ro td, table.steps.ro th { padding: 3px 6px; font-size: 12px; }
 table.steps.ro tr.sky td { color: var(--muted); }

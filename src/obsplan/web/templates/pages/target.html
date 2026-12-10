@@ -127,7 +127,7 @@
           <summary>Steps at each pointing <span class="faint small" x-text="`${exEst.steps.length}` + (exEst.repeats > 1 ? `, ${exEst.repeats} times` : '')"></span></summary>
           <table class="t steps ro">
             <thead><tr><th>Observation</th><th>Blue</th><th>Red</th><th class="num">min</th></tr></thead>
-            <template x-for="(s,i) in exEst.steps" :key="i"><tr :class="s.kind"><td x-text="`${i+1}. ${s.label}`"></td><td x-text="s.blue || '—'"></td><td x-text="s.red || '—'"></td><td class="num" x-text="(s.s/60).toFixed(1)"></td></tr></template>
+            <template x-for="(s,i) in exEst.steps" :key="i"><tr :class="s.kind"><td><span x-text="`${i+1}. ${s.label}`"></span><div class="faint" x-show="s.dither" x-text="'dither ' + s.dither"></div></td><td x-text="s.blue || '—'"></td><td x-text="s.red || '—'"></td><td class="num" x-text="(s.s/60).toFixed(1)"></td></tr></template>
           </table>
           <div class="small" style="margin-top:6px"><a :href="`/runs/${OP.runId}/instrument?tab=recipes`">Edit the steps on Instrument setups →</a> <span class="faint" x-text="usersNote()"></span></div>
         </details></template>

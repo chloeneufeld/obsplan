@@ -49,7 +49,7 @@ function expPage() {
       try {
         do {
           this._again = false;
-          const r = await OP.patch(`/api/recipes/${this.cur.id}`, { name: this.cur.name, params: this.clean(), revision: this.cur.revision });
+          const r = await OP.patch(`/api/recipes/${this.cur.id}`, { name: this.cur.name, notes: this.cur.notes || null, params: this.clean(), revision: this.cur.revision });
           this.cur.revision = r.revision;
           const i = this.recipes.findIndex(x => x.id === r.id); this.recipes[i] = Object.assign({}, r, { estimate: this.est });
         } while (this._again);

@@ -120,3 +120,24 @@ def test_step_by_step_preset(k):
     assert "steps" not in k.estimate(dict(n_exp=3, exptime_s=1200, steps=[]), cfg)          # an empty list is a normal preset
     blue_only = k.estimate(dict(steps=steps, readout_blue_s=54), dict(slicer="medium", blue_grating="BL", blue_cwave=4500))
     assert blue_only["steps"][2]["red"] == "" and blue_only["integration"]["red_s"] == 0
+
+
+def test_step_dithers_and_allowance(k):
+    from obsplan.instruments.kcwi import dither_east_north, dither_text
+    cfg = dict(slicer="medium", blue_grating="BL", blue_cwave=4500)
+    S = lambda kind, a=0, b=0: dict(label=kind, kind=kind, blue_n=1, blue_s=100, red_n=0, red_s=0, dither_a=a, dither_b=b)
+    base = dict(steps=[S("sky", 3, 3), S("science", 1.5, -0.5), S("science")], readout_blue_s=50, acquisition_s=0, offset_s=0)
+    e = k.estimate(base, cfg)
+    assert [r["dither"] for r in e["steps"]] == ["", "1.5″ E, 0.5″ S", ""]            # sky steps never dither
+    assert e["total_s"] == 450 and e["allowance_s"] == 0
+    e = k.estimate(dict(base, allowance_s=20, dither_frame="slicer"), cfg, repeats=2)
+    assert e["steps"][1]["dither"] == "1.5″ along, -0.5″ across"
+    assert e["allowance_s"] == 2 * 3 * 20 and e["total_s"] == 2 * 450 + 120
+    assert any(p["label"] == "allowance" and p["s"] == 120 for p in e["parts"])
+    # slicer frame -> sky: "along" is the direction of the position angle, as in the mosaic tool
+    assert dither_east_north(2, 0, "slicer", 0) == pytest.approx((0, 2))                 # PA 0: along = north
+    assert dither_east_north(2, 0, "slicer", 90) == pytest.approx((2, 0))                # PA 90: along = east
+    assert dither_east_north(0, 1, "slicer", 0) == pytest.approx((1, 0)) and dither_text(0, 0) == ""
+    # a block-and-pattern preset: one allowance per block and per sky visit
+    pat = dict(n_exp=1, exptime_s=100, repeats=2, sky_pattern="after", n_sky=1, sky_exptime_s=100, readout_blue_s=50, acquisition_s=0, offset_s=0)
+    assert k.estimate(dict(pat, allowance_s=30), cfg)["total_s"] == k.estimate(pat, cfg)["total_s"] + 3 * 30

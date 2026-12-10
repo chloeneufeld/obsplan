@@ -188,7 +188,8 @@ def rows_from_plan(p, run_id, night_id) -> list[dict]:
                     for k in range(n):
                         rows.append(_blank_row(target=sky_name if sky else name, b_exptime=s["blue_s"] if s["blue_n"] else "",
                                                r_exptime=s["red_s"] if s["red_n"] else "", pa=pa if first or sky else "",
-                                               obs_type="sky" if sky else role, b_notes=s["label"] if k == 0 else "",
+                                               obs_type="sky" if sky else role,
+                                               b_notes=(s["label"] + (f" ({s['dither']})" if s["dither"] else "")) if k == 0 else "",
                                                r_notes=note if k == 0 else ""))
                         first = False
             continue

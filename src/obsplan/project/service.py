@@ -1024,12 +1024,18 @@ class Project(ExecutionMixin):
         d["configuration_name"] = cfg.name if cfg else None
         d["effective_configuration_id"] = cfg.id if cfg else None
         d["recipe_name"] = rec.name if rec else None
+        d["recipe_notes"] = (rec.notes or "") if rec else ""
         d["effective_recipe_id"] = rec.id if rec else None
         if rec is not None:
             # repeats of the preset's exposure block: block override > pointing > preset default
             reps = b.repeats if b.repeats is not None else (b.pointing.repeats if b.pointing and b.pointing.repeats is not None else None)
             est = inst.estimate(rec.params, cfg.params if cfg else None, repeats=reps)
             d["estimate"] = est
+            pa = b.pointing.pa if b.pointing is not None else None
+            for st in est.get("steps") or []:         # a slicer-frame dither, as east/north for this pointing's angle
+                if st.get("dither") and st["dither_frame"] == "slicer" and pa is not None:
+                    e, n = inst.dither_east_north(st["dither_a"], st["dither_b"], "slicer", pa)
+                    st["dither_sky"] = inst.dither_text(round(e, 2), round(n, 2), "sky")
             d["effective_repeats"] = est.get("repeats")
             d["repeats_source"] = "block" if b.repeats is not None else "pointing" if reps is not None else "preset"
             if hasattr(inst, "exposure_summary"):
