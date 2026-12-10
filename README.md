@@ -11,8 +11,8 @@ finding charts and the observing log.
 Needs Python 3.10 or later.
 
 ```bash
-git clone https://github.com/YOUR-USERNAME/YOUR-REPO.git
-cd YOUR-REPO
+git clone https://github.com/chloeneufeld/obsplan.git
+cd obsplan
 pip install -e .
 ```
 
