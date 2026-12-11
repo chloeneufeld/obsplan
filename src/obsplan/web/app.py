@@ -387,6 +387,14 @@ def create_app(db_path: str | None = None) -> FastAPI:
     def add_pointing(tid: int, body: dict = Body(default={})):
         return proj.add_pointing(tid, **body)
 
+    @app.post("/api/targets/{tid}/regions/preview")
+    def regions_preview(tid: int, body: dict = Body(...)):
+        return proj.preview_regions(tid, body.get("text") or "")
+
+    @app.post("/api/targets/{tid}/pointings/import")
+    def import_pointings(tid: int, body: dict = Body(...)):
+        return proj.import_pointings(tid, body.get("items") or [], body.get("configuration_id"), body.get("recipe_id"))
+
     @app.patch("/api/pointings/{pid}")
     def patch_pointing(pid: int, body: dict = Body(...)):
         return proj.update_pointing(pid, body.pop("revision", None), **body)

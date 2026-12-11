@@ -871,6 +871,40 @@ class Project(ExecutionMixin):
             s.flush()
             return ser_pointing(p)
 
+    def preview_regions(self, target_id, text: str) -> dict:
+        """Read a DS9 region file as pointings for this target, without creating anything."""
+        from ..catalog.regions import parse_ds9_regions
+        t = self.get_target(target_id)
+        inst = self.instrument(t["run_id"])
+        d = inst.definition
+        try:
+            out = parse_ds9_regions(text or "", d["geometry"]["slice_length_arcsec"], d.get("slicers") or {})
+        except ValueError as e:
+            raise ValidationError(str(e))
+        if t.get("ra") is not None:
+            base = parse_coord(t["ra"], t["dec"])
+            for it in out["items"]:
+                e, n = offset_arcsec(base, parse_coord(it["ra"], it["dec"]))
+                it.update(east_arcsec=round(e, 2), north_arcsec=round(n, 2), sep_arcsec=round((e * e + n * n) ** 0.5, 1))
+        return out
+
+    def import_pointings(self, target_id, items: list[dict], configuration_id=None, recipe_id=None) -> list[dict]:
+        """Create several pointings at once (from a region file).  Names already in use, or unfit for a starlist,
+        are replaced by the usual automatic ones."""
+        t = self.get_target(target_id)
+        taken = {p["name"] for p in self.list_pointings(t["run_id"])}
+        made = []
+        for it in items:
+            role = it.get("role") if it.get("role") in ("science", "sky", "offset") else "science"
+            name = re.sub(r"\s+", "_", str(it.get("name") or "").strip())
+            if not name or len(name) > 15 or name in taken or not re.fullmatch(r"[A-Za-z0-9_.+-]+", name):
+                name = None
+            p = self.add_pointing(target_id, ra=float(it["ra"]), dec=float(it["dec"]), pa=float(it.get("pa") or 0.0), role=role,
+                                  name=name, configuration_id=configuration_id, recipe_id=recipe_id if role != "sky" else None)
+            taken.add(p["name"])
+            made.append(p)
+        return made
+
     def duplicate_pointing(self, pid, east_arcsec=0.0, north_arcsec=0.0) -> dict:
         p = self.get_pointing(pid)
         c = apply_offset(parse_coord(p["ra"], p["dec"]), east_arcsec, north_arcsec)

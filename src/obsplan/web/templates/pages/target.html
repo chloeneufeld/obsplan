@@ -91,7 +91,8 @@
           <button class="sm" @click="queueT()" x-show="sciFields().length" title="Put this target's pointings on the schedule's To schedule list">Add to schedule</button></div>
         <div class="row small" style="margin-top:8px">
           <a :href="`/api/targets/${selT.id}/chart.png?survey=${survey}`" target="_blank" title="Finding chart with every pointing of this target">Finding chart ↗</a>
-          <a :href="legacyLink()" target="_blank" rel="noopener" title="This field in the Legacy Survey viewer, with the pointing centers marked">Legacy viewer ↗</a></div>
+          <a :href="legacyLink()" target="_blank" rel="noopener" title="This field in the Legacy Survey viewer, with the pointing centers marked">Legacy viewer ↗</a>
+          <a href="#" @click.prevent="openReg()" title="Add pointings from a DS9 region file">Import DS9 regions…</a></div>
       </section>
 
       <section class="part">
@@ -297,6 +298,42 @@
         </div>
       </div>
     </template>
+  </div>
+
+  <!-- DS9 regions -->
+  <div class="modal-bg low" x-show="reg.show" @click.self="closeReg()">
+    <div class="modal" style="width:680px">
+      <h2>Add pointings from a DS9 region file</h2>
+      <div class="row">
+        <label class="btn sm">Choose a .reg file…<input type="file" accept=".reg,.txt,text/plain" hidden @change="regFile($event)"></label>
+        <span class="small muted" x-text="reg.file"></span><span class="grow"></span>
+        <label class="inline">Setup for these pointings
+          <select x-model.number="reg.cfg"><template x-for="c in configs" :key="c.id"><option :value="c.id" x-text="c.name" :selected="c.id===reg.cfg"></option></template></select></label>
+      </div>
+      <textarea class="mono" rows="3" style="margin-top:8px" x-show="!reg.items.length" x-model="reg.text" @change="regRead()" placeholder="…or paste the regions here: fk5 boxes, 4-corner polygons, circles or points"></textarea>
+      <div class="msg error small" x-show="reg.error"><span class="ic">!</span><span x-text="reg.error"></span></div>
+      <template x-for="w in reg.warnings" :key="w"><div class="msg warning small"><span class="ic">!</span><span x-text="w"></span></div></template>
+      <div class="msg warning small" x-show="regMismatch()"><span class="ic">!</span><span x-text="regMismatch()"></span></div>
+      <div class="scroll" style="max-height:260px;margin-top:8px" x-show="reg.items.length">
+        <table class="t small">
+          <thead><tr><th><input type="checkbox" :checked="regOn().length === reg.items.length" @change="reg.items.forEach(it => it.on = $event.target.checked)" title="All"></th>
+            <th>Region</th><th>Role</th><th class="num" title="Offset from the target, east and north">Offset (″)</th><th class="num">PA</th><th class="num" title="The region's own size: along × across the slices">Size (″)</th><th></th></tr></thead>
+          <template x-for="it in reg.items" :key="it.i"><tr>
+            <td><input type="checkbox" x-model="it.on"></td>
+            <td><span x-text="it.label || it.shape"></span></td>
+            <td><select x-model="it.role" style="min-height:24px;padding-top:1px;padding-bottom:1px"><option>science</option><option>sky</option></select></td>
+            <td class="num mono" :class="it.sep_arcsec > 600 && 'warn'" x-text="`${it.east_arcsec.toFixed(1)}, ${it.north_arcsec.toFixed(1)}`" :title="it.sep_arcsec > 600 ? 'More than 10′ from this target' : ''"></td>
+            <td class="num" x-text="it.pa.toFixed(1) + '°'"></td>
+            <td class="num" x-text="it.along_arcsec ? `${it.along_arcsec} × ${it.across_arcsec}` : '—'"></td>
+            <td class="faint" x-text="it.note"></td>
+          </tr></template>
+        </table>
+      </div>
+      <div class="row end" style="margin-top:12px">
+        <span class="small muted grow" x-show="reg.items.length">The dashed outlines on the image show what will be added.</span>
+        <button @click="closeReg()">Cancel</button>
+        <button class="primary" :disabled="!regOn().length || reg.busy" @click="regImport()" x-text="regOn().length ? `Add ${regOn().length} pointing${regOn().length === 1 ? '' : 's'}` : 'Add pointings'"></button></div>
+    </div>
   </div>
 
   <!-- mosaic -->

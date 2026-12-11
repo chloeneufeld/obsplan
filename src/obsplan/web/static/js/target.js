@@ -14,6 +14,7 @@ function targetPage() {
     mode: "select", drag: null, hud: "", meas: [], measText: "", undoStack: [], redoStack: [],
     mos: { show: false, n_along: 3, n_across: 1, overlap: 2, pa: 0, preview: [] },
     ptEst: null, slLine: "",
+    reg: { show: false, text: "", file: "", items: [], warnings: [], cfg: null, error: "", busy: false },
     // target-level setup
     newCfg: { show: false, slicer: "medium", name: "" },
     pending: { cfg: null, rec: null, repeats: null },          // the setup chosen before the first pointing exists
@@ -397,7 +398,7 @@ function targetPage() {
           s += `<circle data-rot="${p.id}" cx="${hx}" cy="${hy}" r="${6 / this.pxPerUnit()}" fill="${col}" stroke="#000" stroke-width="${sw * 0.5}" style="cursor:grab"/>`;
         }
       }
-      for (const m of this.mos.preview) s += `<polygon points="${this.poly(m)}" fill="none" stroke="#fff" stroke-dasharray="${5 * sw} ${3 * sw}" stroke-width="${sw}" pointer-events="none"/>`;
+      for (const m of [...this.mos.preview, ...this.regPolys()]) s += `<polygon points="${this.poly(m)}" fill="none" stroke="#fff" stroke-dasharray="${5 * sw} ${3 * sw}" stroke-width="${sw}" pointer-events="none"/>`;
       if (this.meas.length) {
         const a = this.sky2svg(...this.meas[0]), b = this.meas[1] ? this.sky2svg(...this.meas[1]) : a;
         s += `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${OP.css("--warn")}" stroke-width="${sw}"/>`;
@@ -481,6 +482,7 @@ function targetPage() {
       if (k === "t") { e.preventDefault(); return this.openSw(); }
       if (k === "f") return this.fit();
       if (k === "m") return this.toggleMeasure();
+      if (e.key === "Escape" && this.reg.show) return this.closeReg();
       if (e.key === "Escape" && !this.sw.open) { if (this.mos.show) { this.mos.show = false; this.mos.preview = []; } else if (this.selP) this.closePointing(); return; }
       if (!this.selP) return;
       if (k === "d") return this.duplicate();
@@ -559,6 +561,50 @@ function targetPage() {
       const r = await OP.get(this.slUrl(p, which === "sky" ? "&sky=true" : which === "target" ? "&target=true" : ""));
       const what = which === "target" ? `${r.lines.length} lines for ${this.selT.name}` : which === "sky" ? `${p.name} + ${r.lines.length - 1} sky` : p.name;
       await OP.copy(r.lines.join("\n") + "\n", `Starlist copied: ${what}`);
+    },
+
+    // ------------------------------------------------ DS9 regions as pointings (preview, then create)
+    openReg() {
+      if (this.selT.ra == null) return OP.toast("Give the target coordinates first (Details)", "error");
+      const c = this.setupCfgId();
+      this.reg = { show: true, text: "", file: "", items: [], warnings: [], cfg: c === "mixed" || !c ? this.defaultCfgId() : c, error: "", busy: false };
+    },
+    closeReg() { this.reg.show = false; this.reg.items = []; },
+    async regFile(ev) {
+      const f = ev.target.files[0]; ev.target.value = ""; if (!f) return;
+      this.reg.file = f.name; this.reg.text = await f.text(); this.regRead();
+    },
+    async regRead() {
+      this.reg.error = ""; this.reg.items = []; this.reg.warnings = [];
+      if (!this.reg.text.trim()) return;
+      try {
+        const r = await OP.api("POST", `/api/targets/${this.selT.id}/regions/preview`, { text: this.reg.text }, { quiet: true });
+        // far-away regions and bare centers start unticked: usually another target, or a marker
+        this.reg.items = r.items.map((it, i) => Object.assign(it, { i, on: it.shape !== "point" && it.shape !== "circle" && !(it.sep_arcsec > 600) }));
+        this.reg.warnings = r.warnings;
+        if (!r.items.length) this.reg.error = "No box, polygon, circle or point regions were found in that file.";
+      } catch (e) { this.reg.error = (e && e.message) || "That file could not be read."; }
+    },
+    regCfg() { return this.configs.find((c) => c.id === this.reg.cfg) || null; },
+    regSlicer() { const c = this.regCfg(); return (c && c.params.slicer) || "medium"; },
+    regOn() { return this.reg.items.filter((it) => it.on); },
+    regPolys() {
+      if (!this.reg.show || !this.defn) return [];
+      return this.regOn().map((it) => OP.footprint(this.defn, it.ra, it.dec, it.pa, this.regSlicer()).corners);
+    },
+    regMismatch() {            // regions drawn for another slicer than the chosen setup's
+      const sl = this.regSlicer(), n = this.regOn().filter((it) => it.slicer && it.slicer !== sl).length;
+      return n ? `${n} region${n === 1 ? " was" : "s were"} drawn for another slicer; the pointing${n === 1 ? "" : "s"} will use this setup's ${sl} slicer.` : "";
+    },
+    async regImport() {
+      const items = this.regOn().map((it) => ({ ra: it.ra, dec: it.dec, pa: it.pa, role: it.role, name: it.label }));
+      if (!items.length) return;
+      this.reg.busy = true;
+      try {
+        const made = await OP.post(`/api/targets/${this.selT.id}/pointings/import`, Object.assign({ items, configuration_id: this.reg.cfg }, (({ recipe_id }) => (recipe_id ? { recipe_id } : {}))(this.setupForNew("science"))));
+        this.closeReg(); await this.reload(); this.loadOv(false); this.loadSched();
+        OP.toast(`Added ${made.length} pointing${made.length === 1 ? "" : "s"}`, "ok");
+      } finally { this.reg.busy = false; }
     },
 
     // ------------------------------------------------ mosaic (preview, then create)
