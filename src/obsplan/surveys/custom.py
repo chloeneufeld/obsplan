@@ -238,11 +238,32 @@ def _interp(sub: np.ndarray, sy, sx, shape_out) -> np.ndarray:
     return out.reshape(shape_out)
 
 
+GRID_STEP = 32                 # the WCS is evaluated on every 32nd pixel of the view and interpolated between
+
+
 def _grid_in(w_in: WCS, w_out: WCS, shape_out):
+    """For every pixel of the view, its (x, y) position in the image.  The exact transformation is computed on a
+    coarse lattice and interpolated linearly in between, which is exact for shift, rotation and scale and far
+    below a pixel for the curvature of a projection over a field this size."""
+    from scipy.ndimage import map_coordinates
     ny, nx = shape_out
-    yy, xx = np.mgrid[0:ny, 0:nx]
-    px, py = w_in.world_to_pixel(w_out.pixel_to_world(xx.ravel(), yy.ravel()))
-    return np.asarray(px, dtype=float), np.asarray(py, dtype=float)
+    if max(ny, nx) <= 8 * GRID_STEP:
+        yy, xx = np.mgrid[0:ny, 0:nx]
+        px, py = w_in.world_to_pixel(w_out.pixel_to_world(xx.ravel(), yy.ravel()))
+        return np.asarray(px, dtype=float), np.asarray(py, dtype=float)
+    gy, gx = np.arange(0, ny + GRID_STEP, GRID_STEP), np.arange(0, nx + GRID_STEP, GRID_STEP)
+    cy, cx = np.meshgrid(gy, gx, indexing="ij")
+    px, py = w_in.world_to_pixel(w_out.pixel_to_world(cx.ravel(), cy.ravel()))
+    yy, xx = np.mgrid[0:ny, 0:nx].astype(np.float32) / GRID_STEP
+    out = []
+    for c in (px, py):
+        c = np.asarray(c, dtype=float).reshape(cy.shape)
+        if not np.isfinite(c).all():                       # part of the view is off the projection: no shortcut
+            yy, xx = np.mgrid[0:ny, 0:nx]
+            px, py = w_in.world_to_pixel(w_out.pixel_to_world(xx.ravel(), yy.ravel()))
+            return np.asarray(px, dtype=float), np.asarray(py, dtype=float)
+        out.append(map_coordinates(c, [yy, xx], order=1, mode="nearest").ravel())
+    return out[0], out[1]
 
 
 def reproject_to(data: np.ndarray, w_in: WCS, w_out: WCS, shape_out) -> np.ndarray:
@@ -253,20 +274,58 @@ def reproject_to(data: np.ndarray, w_in: WCS, w_out: WCS, shape_out) -> np.ndarr
 
 def resample(path, w_out: WCS, shape_out) -> np.ndarray:
     """A file's image on the grid of ``w_out``, reading only the part of the file the view covers.  When the view
-    is much coarser than the image, every n-th pixel is read, so a wide view of a very large image stays quick."""
+    is coarser than the image, every n-th pixel is read, so a wide view of a very large image stays quick.  The
+    work is done in bands of rows to keep memory near the size of the picture itself."""
+    from scipy.ndimage import map_coordinates
+    ny, nx = shape_out
+    out = np.full((ny, nx), np.nan, dtype=np.float32)
     with _open(path) as hl:
         h, cel, xax, yax = _sky_hdu(hl)
         nx_in, ny_in = h.shape[xax], h.shape[yax]
-        px, py = _grid_in(cel, w_out, shape_out)
-        ok = np.isfinite(px) & np.isfinite(py) & (px > -1) & (px < nx_in) & (py > -1) & (py < ny_in)
-        if not ok.any():
-            return np.full(shape_out, np.nan)
-        x0, x1 = max(int(np.floor(px[ok].min())) - 1, 0), min(int(np.ceil(px[ok].max())) + 2, nx_in)
-        y0, y1 = max(int(np.floor(py[ok].min())) - 1, 0), min(int(np.ceil(py[ok].max())) + 2, ny_in)
-        per_px = np.sqrt((x1 - x0) * (y1 - y0) / max(int(ok.sum()), 1))      # image pixels per pixel of the view
-        step = max(1, int(per_px / 2))
+        # where the view falls in the image, exactly, on a coarse lattice (see _grid_in)
+        gy, gx = np.arange(0, ny + GRID_STEP, GRID_STEP), np.arange(0, nx + GRID_STEP, GRID_STEP)
+        cy, cx = np.meshgrid(gy, gx, indexing="ij")
+        lx, ly = cel.world_to_pixel(w_out.pixel_to_world(cx.ravel(), cy.ravel()))
+        lx, ly = np.asarray(lx, dtype=float).reshape(cy.shape), np.asarray(ly, dtype=float).reshape(cy.shape)
+        if not (np.isfinite(lx).all() and np.isfinite(ly).all()):
+            px, py = _grid_in(cel, w_out, shape_out)                 # part of the view is off the projection
+            return _interp(_plane(h, xax, yax, slice(None), slice(None)), py, px, shape_out).astype(np.float32)
+        ok = (lx > -1) & (lx < nx_in) & (ly > -1) & (ly < ny_in)
+        if not ok.any() and not _overlaps(lx, ly, nx_in, ny_in):
+            return out
+        x0, x1 = max(int(np.floor(lx.min())) - 1, 0), min(int(np.ceil(lx.max())) + 2, nx_in)
+        y0, y1 = max(int(np.floor(ly.min())) - 1, 0), min(int(np.ceil(ly.max())) + 2, ny_in)
+        if x1 <= x0 or y1 <= y0:
+            return out
+        # image pixels per pixel of the view, from neighbouring lattice points
+        per_px = float(np.hypot(lx[0, 1] - lx[0, 0], ly[0, 1] - ly[0, 0])) / GRID_STEP
+        step = max(1, int(round(per_px)))
         sub = _plane(h, xax, yax, slice(y0, y1, step), slice(x0, x1, step))
-    return _interp(sub, (py - y0) / step, (px - x0) / step, shape_out)
+    blank = ~np.isfinite(sub)
+    if blank.any():
+        good = sub[~blank]
+        sub = np.where(blank, np.float32(np.median(good[:: max(1, good.size // 500_000)]) if good.size else 0), sub)
+    else:
+        blank = None
+    hy, hx = sub.shape
+    xs = np.arange(nx, dtype=np.float64) / GRID_STEP
+    for r0 in range(0, ny, 256):
+        r1 = min(r0 + 256, ny)
+        yy, xx = np.meshgrid(np.arange(r0, r1, dtype=np.float64) / GRID_STEP, xs, indexing="ij")
+        sx = (map_coordinates(lx, [yy, xx], order=1, mode="nearest") - x0) / step
+        sy = (map_coordinates(ly, [yy, xx], order=1, mode="nearest") - y0) / step
+        vals = map_coordinates(sub, [sy, sx], order=1, mode="nearest").astype(np.float32)
+        bad = (sx < -0.5) | (sx > hx - 0.5) | (sy < -0.5) | (sy > hy - 0.5)
+        if blank is not None:
+            bad |= blank[np.clip(np.rint(sy).astype(int), 0, hy - 1), np.clip(np.rint(sx).astype(int), 0, hx - 1)]
+        vals[bad] = np.nan
+        out[r0:r1] = vals
+    return out
+
+
+def _overlaps(lx, ly, nx_in, ny_in) -> bool:
+    """Whether the view's bounding box touches the image (a small image can sit between lattice points)."""
+    return lx.max() > -1 and lx.min() < nx_in and ly.max() > -1 and ly.min() < ny_in
 
 
 def render_png(arr: np.ndarray, stretch="asinh", pmin=1.0, pmax=99.5, cmap="gray", opaque=True) -> bytes:
@@ -274,22 +333,27 @@ def render_png(arr: np.ndarray, stretch="asinh", pmin=1.0, pmax=99.5, cmap="gray
     import matplotlib
     from matplotlib import colormaps
     from PIL import Image
-    a = np.array(arr, dtype=float)
+    a = np.asarray(arr, dtype=np.float32)
     fin = np.isfinite(a)
     if fin.any():
-        lo, hi = np.nanpercentile(a[fin], [float(pmin), float(pmax)])
+        sample = a[fin]
+        if sample.size > 2_000_000:                        # the cut levels do not need every pixel
+            sample = sample[:: sample.size // 1_000_000]
+        lo, hi = np.percentile(sample, [float(pmin), float(pmax)])
     else:
         lo, hi = 0.0, 1.0
-    x = np.clip((a - lo) / max(hi - lo, 1e-12), 0, 1)
+    x = np.linspace(0, 1, 1024)                            # the stretch and colors as a table, looked up per pixel
     if stretch == "asinh":
         x = np.arcsinh(10 * x) / np.arcsinh(10)
     elif stretch == "log":
         x = np.log10(1 + 999 * x) / 3
     elif stretch == "sqrt":
         x = np.sqrt(x)
-    rgba = colormaps.get_cmap(cmap if cmap in colormaps else "gray")(np.nan_to_num(x))
-    rgba[..., 3] = np.where(fin, 1.0, 0.0)
-    img = Image.fromarray((rgba[::-1] * 255).astype(np.uint8), "RGBA")
+    lut = (colormaps.get_cmap(cmap if cmap in colormaps else "gray")(x) * 255).astype(np.uint8)
+    idx = np.clip((np.nan_to_num(a) - lo) * (1023 / max(hi - lo, 1e-12)), 0, 1023).astype(np.uint16)
+    rgba = lut[idx[::-1]]
+    rgba[..., 3] = np.where(fin[::-1], 255, 0)
+    img = Image.fromarray(rgba, "RGBA")
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()

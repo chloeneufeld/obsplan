@@ -3,6 +3,7 @@
 ## 0.11.1
 
 - **Large FITS images.** There is no size limit any more. **+ FITS** can link a file where it is (paste its path; nothing is copied) or copy one into your data folder. Only the part of the image in view is read, so a file of several GB opens as fast as a small one. Cubes show the median of a sample of planes.
+- **Your own images keep their resolution.** A linked or copied image is drawn with its own pixel size over the chosen field of view, not the survey's sampling, so zooming in shows its full detail; blinking keeps the view on the same sky. Fields wider than 4096 of the image's pixels are drawn at 4096 pixels across, and the image label says so.
 - **Red exposure suggestions.** In an exposure preset, "match blue" under a red length gives the length that makes the red exposures end with the blue ones, for the number of red exposures entered; click it to use it.
 - Fixed: "disk I/O error" when the data folder is in OneDrive, Dropbox or iCloud. The database no longer uses a write-ahead log, which does not work in synced folders; existing databases are switched when opened. If a change cannot be saved, the page now says so.
 - `scripts/check_private.py` explains what to do when files listed in `.gitignore` are already in git.

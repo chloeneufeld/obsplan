@@ -467,10 +467,18 @@ def create_app(db_path: str | None = None) -> FastAPI:
         proj.get_target(tid)
         return images_dir(proj.path.parent, tid)
 
-    def _own_grid(tid, size, pixscale, ra, dec):
-        """The north-up grid an uploaded image is shown on.  Built locally, so it never waits for a survey server."""
+    OWN_MAX_PX = 4096            # widest picture made from one of your images
+
+    def _own_grid(tid, size, pixscale, ra, dec, native=None):
+        """The north-up grid an uploaded image is shown on.  Built locally, so it never waits for a survey server.
+        The field of view is the one asked for (``size`` pixels of ``pixscale``); the pixels are the image's own size
+        (``native``, arcsec) when that is finer, so your image is not degraded to the survey's sampling.  Very wide
+        fields are limited to OWN_MAX_PX pixels across."""
         from ..surveys.legacy import blank_cutout
         t = proj.get_target(tid)
+        if native and native > 0:
+            n = min(max(int(round(size * pixscale / native)), size), max(OWN_MAX_PX, size))
+            size, pixscale = n, size * pixscale / n
         return blank_cutout(ra if ra is not None else t["ra"], dec if dec is not None else t["dec"], size=size, pixscale=pixscale)
 
     @app.get("/api/targets/{tid}/fits")
@@ -518,11 +526,11 @@ def create_app(db_path: str | None = None) -> FastAPI:
         from ..surveys.custom import describe
         from ..astronomy.coords import parse_coord, separation_arcsec
         info = describe(_own_file(tid, name))
-        c = _own_grid(tid, size, pixscale, ra, dec)
+        c = _own_grid(tid, size, pixscale, ra, dec, info["pixscale_arcsec"])
         sep = separation_arcsec(parse_coord(c.request["ra"], c.request["dec"]), parse_coord(info["center_ra"], info["center_dec"]))
-        half = 0.5 * info["pixscale_arcsec"] * (info["nx"] ** 2 + info["ny"] ** 2) ** 0.5 + 0.71 * size * pixscale
+        half = 0.5 * info["pixscale_arcsec"] * (info["nx"] ** 2 + info["ny"] ** 2) ** 0.5 + 0.71 * c.shape[0] * c.pixscale
         warn = [f"{name} does not cover this field (its center is {sep / 60:.1f}′ away)"] if sep > half else []
-        return dict(wcs=c.wcs_dict(), provenance=dict(layer="own", name=name, pixscale_arcsec=info["pixscale_arcsec"],
+        return dict(wcs=c.wcs_dict(), provenance=dict(layer="own", name=name, pixscale_arcsec=info["pixscale_arcsec"], shown_arcsec=round(c.pixscale, 4),
                                                       synthetic=False), warnings=warn)
 
     @app.get("/api/targets/{tid}/fits/{name}.png")
@@ -532,9 +540,10 @@ def create_app(db_path: str | None = None) -> FastAPI:
         """The image resampled onto the grid of fits/{name}.json; only the part of the file in view is read.
         ``v`` (the file's modification time) makes the address change when the file does, so the browser can keep
         the picture."""
-        from ..surveys.custom import resample, render_png
-        c = _own_grid(tid, size, pixscale, ra, dec)
-        arr = resample(_own_file(tid, name), c.wcs, c.shape)
+        from ..surveys.custom import describe, resample, render_png
+        f = _own_file(tid, name)
+        c = _own_grid(tid, size, pixscale, ra, dec, describe(f)["pixscale_arcsec"])
+        arr = resample(f, c.wcs, c.shape)
         return Response(render_png(arr, stretch, pmin, pmax, cmap), media_type="image/png",
                         headers={"Cache-Control": "max-age=3600" if v else "no-cache"})
 

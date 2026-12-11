@@ -352,8 +352,12 @@ function targetPage() {
         url = `/api/targets/${t.id}/image.png?${qs}&q=${this.qval}`;
       }
       if (gen !== this._gen || !this.selT || this.selT.id !== t.id) return;     // a newer request superseded this one
+      // your own image keeps its own pixel size, so the same field can be more pixels across than the survey image:
+      // when switching, the view is rescaled so that it stays on the same piece of sky
+      const k = flip && this.img.wcs ? meta.wcs.nx / this.img.wcs.nx : 1;
       this.img = { wcs: meta.wcs, warnings: meta.warnings, prov: meta.provenance, url, tid: t.id, grid };
       if (!flip) this.fit();
+      else if (k !== 1) this.vb = { x: this.vb.x * k, y: this.vb.y * k, w: this.vb.w * k, h: this.vb.h * k };
     },
     // ---- your own FITS images
     ownName() { return this.survey.startsWith("own:") ? this.survey.slice(4) : null; },
@@ -417,7 +421,7 @@ function targetPage() {
     },
     imgSource() {
       const p = this.img.prov; if (!p) return "";
-      if (p.layer === "own") return `${p.name} · ${p.pixscale_arcsec}″/px`;
+      if (p.layer === "own") return `${p.name} · ${p.pixscale_arcsec}″/px` + (p.shown_arcsec > p.pixscale_arcsec * 1.05 ? ` (shown at ${p.shown_arcsec.toFixed(2)}″/px; choose a smaller field for full resolution)` : "");
       if (p.synthetic) return "no survey image";
       if (p.layer === "galex") return "GALEX FUV+NUV";
       if (p.layer === "sdss") return "SDSS gri";
@@ -535,7 +539,7 @@ function targetPage() {
     wheel(e) {
       if (!this.img.wcs) return;
       const [x, y] = this.evtSvg(e), k = Math.exp(e.deltaY * 0.0015);
-      const w = Math.min(Math.max(this.vb.w * k, 20), 8000), h = w * this.vb.h / this.vb.w;
+      const w = Math.min(Math.max(this.vb.w * k, 20), Math.max(8000, 2 * this.img.wcs.nx)), h = w * this.vb.h / this.vb.w;
       this.vb = { x: x - (x - this.vb.x) * (w / this.vb.w), y: y - (y - this.vb.y) * (h / this.vb.h), w, h };
     },
     updateMeas() {

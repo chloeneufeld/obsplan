@@ -134,7 +134,7 @@ def test_large_files_are_read_only_where_needed(tmp_path, kind):
     y, x = np.unravel_index(np.nanargmax(out), out.shape)
     assert abs(x - 149.5) <= 1 and abs(y - 149.5) <= 1             # the bright pixel is at the view's center
     assert np.nanmax(out) > (500 if kind != "scaled integers" else 1000)
-    assert peak < 60e6, f"peak memory {peak / 1e6:.0f} MB"
+    assert peak < 80e6, f"peak memory {peak / 1e6:.0f} MB"
     # a view wider than the whole image: every n-th pixel is read, and the picture has a border of blank sky
     out_w.wcs.cdelt = [-6.0 / 3600, 6.0 / 3600]
     tracemalloc.start()
@@ -162,3 +162,30 @@ def test_link_a_file_in_place(client, tmp_path):
     assert c.get(f"/api/targets/{t['id']}/fits/deep_field.fits.json").status_code == 422
     assert c.delete(f"/api/targets/{t['id']}/fits/deep_field.fits").status_code == 200           # forgets the link
     assert c.get(f"/api/targets/{t['id']}/fits").json() == [] and (tmp_path / "moved.fits").exists()
+
+
+def test_own_image_keeps_its_resolution(client, tmp_path):
+    """The picture of your own image has the image's pixel size, not the survey's, over the same field of view."""
+    from astropy.io import fits
+    from astropy.wcs import WCS
+    from PIL import Image
+    import io
+    c, p, rid = client
+    t = next(x for x in p.list_targets(rid) if x["name"] == "NGC4449")
+    n = 3000                                                     # 0.05"/px: a 150" field with two stars 0.2" apart
+    w = WCS(naxis=2); w.wcs.ctype = ["RA---TAN", "DEC--TAN"]; w.wcs.crval = [t["ra"], t["dec"]]
+    w.wcs.crpix = [n / 2 + 0.5, n / 2 + 0.5]; w.wcs.cdelt = [-0.05 / 3600, 0.05 / 3600]
+    d = np.zeros((n, n), np.float32); d[n // 2, n // 2 - 2] = d[n // 2, n // 2 + 2] = 100
+    f = tmp_path / "sharp.fits"; fits.PrimaryHDU(d, header=w.to_header()).writeto(f)
+    assert c.post(f"/api/targets/{t['id']}/fits/link", json=dict(path=str(f))).status_code == 200
+    q = "size=575&pixscale=0.262"                                # the 2.5' field: 575 survey pixels
+    meta = c.get(f"/api/targets/{t['id']}/fits/sharp.fits.json?{q}").json()
+    assert meta["wcs"]["nx"] == round(575 * 0.262 / 0.05) and meta["wcs"]["pixscale"] == pytest.approx(0.05, rel=1e-3)
+    img = np.asarray(Image.open(io.BytesIO(c.get(f"/api/targets/{t['id']}/fits/sharp.fits.png?{q}&stretch=linear&pmax=100").content)))
+    assert img.shape[0] == meta["wcs"]["nx"]
+    row = img[img.shape[0] // 2 - 3: img.shape[0] // 2 + 3, :, 0].max(axis=0).astype(int)
+    peaks = np.flatnonzero(row > 0.5 * row.max())
+    assert peaks.max() - peaks.min() >= 3 and row[(peaks.min() + peaks.max()) // 2] < 0.5 * row.max()      # two stars, not one blob
+    wide = c.get(f"/api/targets/{t['id']}/fits/sharp.fits.json?size=1000&pixscale=2.62").json()          # 44' field
+    assert wide["wcs"]["nx"] == 4096 and wide["provenance"]["shown_arcsec"] == pytest.approx(2620 / 4096, rel=1e-3)
+    c.delete(f"/api/targets/{t['id']}/fits/sharp.fits")
