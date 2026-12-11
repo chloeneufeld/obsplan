@@ -4,7 +4,7 @@ function targetPage() {
   const T = OP.tan;
   const blank = () => ({ url: null, wcs: null, warnings: [], prov: null });
   return {
-    targets: [], pts: [], configs: [], recipes: [], defn: null, ov: null,
+    targets: [], pts: [], configs: [], recipes: [], defn: null, ov: null, sched: {},
     selT: null, selP: null, showL: true,
     // image
     img: blank(), imgPreset: OP.pref("imgPreset", "575|0.262"), imgCenter: null, qval: 20, _gen: 0,
@@ -33,7 +33,7 @@ function targetPage() {
       const pid = +new URLSearchParams(location.search).get("pointing");     // read before selectTarget clears the URL
       this.selectTarget(t);
       const p = pid && this.pts.find((x) => x.id === pid); if (p) this.selectPointing(p);
-      this.loadEx(); this.loadOv();
+      this.loadEx(); this.loadOv(); this.loadSched();
       new ResizeObserver(() => this.fitAspect()).observe(this.$refs.viewer);
       window.addEventListener("popstate", () => {
         const id = +(location.pathname.match(/targets\/(\d+)/) || [])[1];
@@ -153,12 +153,26 @@ function targetPage() {
     },
     async removeT() {
       const t = this.selT;
-      if (!(await OP.confirm(`Delete ${t.name} and its ${this.fieldsOf().length} pointing(s)?`, { ok: "Delete", danger: true }))) return;
-      await OP.del(`/api/targets/${t.id}`); location.href = `/runs/${OP.runId}/targets`;
+      const placed = this.fieldsOf().flatMap((p) => this.schedOf(p).placed);
+      const msg = `Delete ${t.name} and its ${this.fieldsOf().length} pointing(s)?` + (placed.length ? `\n\nIt is on the schedule: ${this.schedWords(placed)}. Its ${placed.length} block${placed.length === 1 ? "" : "s"} will be removed too.` : "");
+      if (!(await OP.confirm(msg, { ok: placed.length ? "Delete and unschedule" : "Delete", danger: true }))) return;
+      await OP.del(`/api/targets/${t.id}?remove_blocks=true`); location.href = `/runs/${OP.runId}/targets`;
     },
-    async queueT() {
-      const made = await OP.post(`/api/runs/${OP.runId}/queue`, { pointing_ids: this.sciFields().map((p) => p.id) });
+    async queueT(only) {
+      const made = await OP.post(`/api/runs/${OP.runId}/queue`, { pointing_ids: only ? [only.id] : this.sciFields().map((p) => p.id) });
       OP.toast(made.length ? `${made.length} block(s) added to the schedule's “To schedule” list` : "Already in the schedule", "ok");
+      this.loadSched();
+    },
+    // where each pointing is scheduled (every plan): blocks placed on a night, and blocks waiting in "To schedule"
+    async loadSched() { try { this.sched = await OP.get(`/api/runs/${OP.runId}/pointings/schedule`); } catch (e) { /* the page works without it */ } },
+    schedOf(p) { return (p && this.sched[p.id]) || { placed: [], queued: 0 }; },
+    schedDate(x) { return new Date(x.date + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }); },
+    schedText(x) { return `Night ${x.night_number} · ${this.schedDate(x)} · ${OP.t(x.start_utc)}` + (x.status === "done" ? " · done" : x.status === "aborted" ? " · not observed" : ""); },
+    schedPill(p) { const d = [...new Set(this.schedOf(p).placed.filter((x) => x.active).map((x) => this.schedDate(x)))]; return d.join(", "); },
+    schedWords(list) {            // "Night 1 (Dec 12), and in plan “B”" for a confirmation
+      const act = [...new Set(list.filter((x) => x.active).map((x) => `night ${x.night_number} (${this.schedDate(x)})`))];
+      const other = [...new Set(list.filter((x) => !x.active).map((x) => `plan “${x.schedule_name}”`))];
+      return [...act, ...other].join(", ");
     },
 
     // ------------------------------------------------ setup and exposures: what this target's pointings use
@@ -523,8 +537,11 @@ function targetPage() {
       await this.reload(); this.selectPointing(this.pts.find((q) => q.id === p.id)); this.loadOv(false);
     },
     async remove() {
-      if (!(await OP.confirm(`Delete ${this.selP.name}?`, { ok: "Delete", danger: true }))) return;
-      await OP.del(`/api/pointings/${this.selP.id}`); this.closePointing(); await this.reload(); this.loadOv(false);
+      await this.loadSched();                                    // the schedule may have changed in another tab
+      const placed = this.schedOf(this.selP).placed;
+      const msg = `Delete ${this.selP.name}?` + (placed.length ? `\n\nIt is on the schedule: ${this.schedWords(placed)}. Its ${placed.length} block${placed.length === 1 ? "" : "s"} will be removed too.` : "");
+      if (!(await OP.confirm(msg, { ok: placed.length ? "Delete and unschedule" : "Delete", danger: true }))) return;
+      await OP.del(`/api/pointings/${this.selP.id}?remove_blocks=true`); this.closePointing(); await this.reload(); this.loadOv(false); this.loadSched();
     },
     skyCandidates() { return this.pts.filter((p) => p.role === "sky" && !(this.selP.sky_ids || []).includes(p.id)); },
     sepTo(id) { const q = this.pts.find((x) => x.id === id); if (!q || !this.selP) return ""; const [e, n] = OP.offsetOf(this.selP.ra, this.selP.dec, q.ra, q.dec); const s = Math.hypot(e, n); return s > 120 ? (s / 60).toFixed(1) + "′" : s.toFixed(0) + "″"; },

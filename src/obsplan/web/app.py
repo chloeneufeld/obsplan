@@ -257,8 +257,8 @@ def create_app(db_path: str | None = None) -> FastAPI:
         return proj.update_target(tid, body.pop("revision", None), **body)
 
     @app.delete("/api/targets/{tid}")
-    def del_target(tid: int):
-        proj.delete_target(tid)
+    def del_target(tid: int, remove_blocks: bool = False):
+        proj.delete_target(tid, remove_blocks=remove_blocks)
         return dict(ok=True)
 
     @app.post("/api/runs/{rid}/targets/bulk")
@@ -391,9 +391,13 @@ def create_app(db_path: str | None = None) -> FastAPI:
     def patch_pointing(pid: int, body: dict = Body(...)):
         return proj.update_pointing(pid, body.pop("revision", None), **body)
 
+    @app.get("/api/runs/{rid}/pointings/schedule")
+    def pointing_schedule(rid: int):
+        return proj.pointing_schedule(rid)
+
     @app.delete("/api/pointings/{pid}")
-    def del_pointing(pid: int):
-        proj.delete_pointing(pid)
+    def del_pointing(pid: int, remove_blocks: bool = False):
+        proj.delete_pointing(pid, remove_blocks=remove_blocks)
         return dict(ok=True)
 
     @app.post("/api/pointings/{pid}/duplicate")

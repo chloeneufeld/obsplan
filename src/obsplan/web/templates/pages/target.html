@@ -77,6 +77,7 @@
           <div class="ptrow" :class="selP && selP.id===p.id && 'on'" @click="selectPointing(p)">
             <span class="dot" :style="`background:${p.role==='sky' ? OP.css('--sky') : OP.color(selT.color)}`"></span>
             <span class="grow" x-text="p.name"></span>
+            <span class="pill ok" x-show="schedPill(p)" x-text="schedPill(p)" title="Scheduled on this night"></span>
             <span class="pill warn" x-show="fieldDiffers(p).length" :title="'Differs from the target\'s other pointings in: ' + fieldDiffers(p).join(', ')">differs</span>
             <span class="pill" x-show="p.role!=='science'" x-text="p.role"></span>
             <span class="faint small" x-show="p.locked" title="Position locked">locked</span>
@@ -265,6 +266,17 @@
               <button class="sm" style="margin-top:8px" x-show="fieldDiffers(selP).length" @click="matchTarget(selP)">Make it match the others</button>
             </details>
           </section></template>
+
+          <section class="part">
+            <div class="part-h"><h3>Schedule</h3></div>
+            <template x-for="x in schedOf(selP).placed" :key="x.block_id"><div class="small" style="padding:2px 0">
+              <a x-show="x.active" :href="`/runs/${OP.runId}/schedule?night=${x.night_id}&block=${x.block_id}`" x-text="schedText(x) + ' →'"></a>
+              <span x-show="!x.active" class="muted" x-text="schedText(x) + ` · in plan “${x.schedule_name}”`"></span></div></template>
+            <div class="small muted" x-show="!schedOf(selP).placed.length" x-text="schedOf(selP).queued ? 'Not on a night yet.' : 'Not scheduled.'"></div>
+            <div class="row small" style="margin-top:4px">
+              <a x-show="schedOf(selP).queued" :href="`/runs/${OP.runId}/schedule`">Waiting in “To schedule” →</a>
+              <button class="sm" x-show="selP.role==='science' && !schedOf(selP).queued && !schedOf(selP).placed.some(x => x.active)" @click="queueT(selP)">Add to schedule</button></div>
+          </section>
 
           <section class="part">
             <div class="part-h"><h3>Starlist line</h3></div>

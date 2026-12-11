@@ -2,6 +2,7 @@
 import pytest
 
 from obsplan.instruments import get_instrument
+from obsplan.project import ValidationError
 from obsplan.instruments.kcwi import exposure_summary, normalize_recipe, sequence
 
 BLOCK = dict(n_exp=1, exptime_s=990, n_red=3, red_exptime_s=300, n_sky=1, sky_exptime_s=990,
@@ -130,3 +131,26 @@ def test_night_log_follows_a_step_by_step_preset(project):
     assert [(x["target"], x["obs_type"], x["b_notes"]) for x in rows] == [
         (pt["name"] + "_sky", "sky", "Sky 1"), (pt["name"], "sci", "Short"), (pt["name"], "sci", ""), (pt["name"], "sci", "Deep 1")]
     assert rows[1]["r_exptime"] == "" and float(rows[3]["r_exptime"]) == 300 and "2 red" in rows[3]["r_notes"]
+
+
+def test_deleting_a_pointing_and_where_it_is_scheduled(project):
+    """Blocks waiting in "To schedule" never stop a deletion; blocks placed on a night do, unless asked to remove them."""
+    rid = project.create_run("del")["id"]
+    n = project.add_night(rid, "2027-03-09")
+    t = project.add_target(rid, "X", ra=183.91, dec=36.33)
+    a, b, c = (project.add_pointing(t["id"], pa=0) for _ in range(3))
+    project.queue_pointings(rid)                                           # all three wait in "To schedule"
+    assert project.pointing_schedule(rid)[a["id"]] == dict(placed=[], queued=1)
+    project.delete_pointing(a["id"])                                       # not on a night: goes, with its waiting block
+    blk = next(x for x in project.list_blocks(rid) if x["pointing_id"] == b["id"])
+    project.update_block(blk["id"], night_id=n["id"], start_utc="2027-03-10T10:00:00Z")
+    s = project.pointing_schedule(rid)[b["id"]]
+    assert s["queued"] == 0 and [(x["night_number"], x["date"], x["active"], x["block_id"]) for x in s["placed"]] == [(1, "2027-03-09", True, blk["id"])]
+    with pytest.raises(ValidationError, match="on the schedule"):
+        project.delete_pointing(b["id"])
+    with pytest.raises(ValidationError, match="on the schedule"):
+        project.delete_target(t["id"])
+    project.delete_pointing(b["id"], remove_blocks=True)
+    assert [x["pointing_id"] for x in project.list_blocks(rid)] == [c["id"]]
+    project.delete_target(t["id"])                                         # only a waiting block left
+    assert project.list_blocks(rid) == [] and project.list_targets(rid) == []

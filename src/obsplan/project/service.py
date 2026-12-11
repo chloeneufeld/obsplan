@@ -420,14 +420,12 @@ class Project(ExecutionMixin):
             self._apply(t, fields, TARGET_F)
             return ser_target(t)
 
-    def delete_target(self, target_id):
+    def delete_target(self, target_id, remove_blocks=False):
         with self.session() as s:
             t = self._get(s, Target, target_id)
             pids = [p.id for p in t.pointings]
             if pids:
-                blocks = s.execute(select(ObservationBlock).where(ObservationBlock.pointing_id.in_(pids))).scalars().all()
-                if blocks:
-                    raise ValidationError(f"{t.name} has {len(blocks)} scheduled block(s); remove them first")
+                self._release_blocks(s, pids, t.name, remove_blocks)
                 for l in s.execute(select(SkyLink).where((SkyLink.science_id.in_(pids)) | (SkyLink.sky_id.in_(pids)))).scalars():
                     s.delete(l)
             s.delete(t)
@@ -879,11 +877,47 @@ class Project(ExecutionMixin):
         return self.add_pointing(p["target_id"], ra=float(c.ra.deg), dec=float(c.dec.deg), pa=p["pa"], role=p["role"],
                                  configuration_id=p["configuration_id"], recipe_id=p["recipe_id"])
 
-    def delete_pointing(self, pid):
+    def pointing_schedule(self, run_id) -> dict:
+        """Where each pointing of the run is scheduled, over every plan:
+        ``{pointing_id: {"placed": [block on a night, ...], "queued": blocks waiting in the current plan's
+        "To schedule" list}}``."""
+        with self.session() as s:
+            r = self._get(s, Run, run_id)
+            plans = {sv.id: sv for sv in r.schedules}
+            nights = {n.id: (i, n) for i, n in enumerate(sorted(r.nights, key=lambda n: n.date), 1)}
+            out = {}
+            if not plans:
+                return out
+            for b in s.execute(select(ObservationBlock).where(ObservationBlock.schedule_id.in_(list(plans)),
+                                                              ObservationBlock.pointing_id.is_not(None))).scalars():
+                o = out.setdefault(b.pointing_id, dict(placed=[], queued=0))
+                if b.night_id is None or b.night_id not in nights or not b.start_utc:
+                    o["queued"] += 1 if plans[b.schedule_id].active else 0        # waiting in the current plan's list
+                    continue
+                k, n = nights[b.night_id]
+                sv = plans[b.schedule_id]
+                o["placed"].append(dict(block_id=b.id, night_id=n.id, night_number=k, date=str(n.date), start_utc=b.start_utc,
+                                        status=b.status, schedule_id=sv.id, schedule_name=sv.label, active=bool(sv.active)))
+            for o in out.values():
+                o["placed"].sort(key=lambda x: (not x["active"], x["start_utc"]))
+            return out
+
+    def _release_blocks(self, s, pointing_ids, what: str, remove_blocks: bool):
+        """Before deleting pointings: blocks still waiting in a "To schedule" list go with them; blocks placed on a
+        night stop the deletion unless ``remove_blocks`` is set."""
+        blocks = s.execute(select(ObservationBlock).where(ObservationBlock.pointing_id.in_(list(pointing_ids)))).scalars().all()
+        placed = [b for b in blocks if b.night_id is not None]
+        if placed and not remove_blocks:
+            raise ValidationError(f"{what} is on the schedule ({len(placed)} block{'s' if len(placed) != 1 else ''}); "
+                                  "remove it from the night first")
+        for b in blocks:
+            s.delete(b)
+        s.flush()
+
+    def delete_pointing(self, pid, remove_blocks=False):
         with self.session() as s:
             p = self._get(s, Pointing, pid)
-            if s.execute(select(ObservationBlock).where(ObservationBlock.pointing_id == pid)).first():
-                raise ValidationError(f"{p.name} is scheduled; remove its blocks first")
+            self._release_blocks(s, [pid], p.name, remove_blocks)
             for l in s.execute(select(SkyLink).where((SkyLink.science_id == pid) | (SkyLink.sky_id == pid))).scalars():
                 s.delete(l)
             s.delete(p)
