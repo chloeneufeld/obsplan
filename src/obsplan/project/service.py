@@ -53,6 +53,20 @@ def _iso(t: Time) -> str:
     return t.isot[:19] + "Z"
 
 
+def _minute(t, how: str = "nearest") -> str:
+    """A time as ISO UTC on a whole minute ("nearest", "up" or "down"): plans are kept to the minute."""
+    d = Time(t).to_datetime(timezone=dt.timezone.utc)
+    base = d.replace(second=0, microsecond=0)
+    extra = (d - base).total_seconds()
+    if (how == "up" and extra > 0) or (how == "nearest" and extra >= 30):
+        base += dt.timedelta(minutes=1)
+    return base.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _whole_minutes(seconds) -> float:
+    return max(60.0, round(float(seconds) / 60.0) * 60.0)
+
+
 def _ser(obj, fields):
     return {f: getattr(obj, f) for f in fields}
 
@@ -97,7 +111,8 @@ def _jname(ra_deg: float, dec_deg: float) -> str:
 
 
 def block_recipe(b):
-    """The preset a block uses: its own, else its pointing's, else (science/sky) the run's first preset."""
+    """For blocks written before 0.12 (one per pointing), the preset the block used: its own, else its pointing's,
+    else (science/sky) the run's first preset.  Only read when such blocks are merged into target windows."""
     rec = b.recipe or (b.pointing.recipe if b.pointing else None)
     if rec is None and b.kind in ("science", "sky") and b.schedule is not None:
         rec = min(b.schedule.run.recipes, key=lambda r: r.id, default=None)
@@ -106,7 +121,7 @@ def block_recipe(b):
 
 POINT_F = ["id", "target_id", "name", "ra", "dec", "pa", "role", "configuration_id", "recipe_id", "repeats", "raoffset",
            "decoffset", "locked", "order", "desired_time_s", "chart_reviewed", "notes", "revision"]
-BLOCK_F = ["id", "schedule_id", "night_id", "kind", "label", "pointing_id", "standard_name", "configuration_id",
+BLOCK_F = ["id", "schedule_id", "night_id", "kind", "label", "target_id", "pointing_id", "standard_name", "configuration_id",
            "recipe_id", "repeats", "start_utc", "duration_s", "duration_from_recipe", "locked", "status", "notes", "revision",
            "actual_start_utc", "actual_end_utc"]
 GROUP_F = ["id", "run_id", "name", "kind", "color", "required_complete", "notes", "revision"]
@@ -151,6 +166,7 @@ class Project(ExecutionMixin):
         self.Session = sessionmaker(self.engine, future=True, expire_on_commit=False)
         from .archive import AutoBackup
         self.backups = AutoBackup(self.engine, self.path)
+        self.migration["merged_blocks"] = self._convert_pointing_blocks()
 
     def session(self):
         return session_scope(self.Session)
@@ -271,9 +287,11 @@ class Project(ExecutionMixin):
     def import_run_archive(self, data: dict, rename: str | None = None) -> dict:
         from .archive import import_run
         try:
-            return import_run(self.engine, data, rename=rename)
+            out = import_run(self.engine, data, rename=rename)
         except (ValueError, KeyError) as e:
             raise ValidationError(str(e)) from e
+        self._convert_pointing_blocks()              # an archive from before 0.12 schedules single pointings
+        return out
 
     def backup_now(self) -> dict:
         return self.backups.tick(force=True)
@@ -422,13 +440,40 @@ class Project(ExecutionMixin):
 
     def delete_target(self, target_id, remove_blocks=False):
         with self.session() as s:
-            t = self._get(s, Target, target_id)
-            pids = [p.id for p in t.pointings]
-            if pids:
-                self._release_blocks(s, pids, t.name, remove_blocks)
-                for l in s.execute(select(SkyLink).where((SkyLink.science_id.in_(pids)) | (SkyLink.sky_id.in_(pids)))).scalars():
-                    s.delete(l)
-            s.delete(t)
+            self._delete_target(s, self._get(s, Target, target_id), remove_blocks)
+
+    def _delete_target(self, s, t: Target, remove_blocks: bool):
+        self._release_blocks(s, [t.id], t.name, remove_blocks)
+        pids = [p.id for p in t.pointings]
+        if pids:
+            for l in s.execute(select(SkyLink).where((SkyLink.science_id.in_(pids)) | (SkyLink.sky_id.in_(pids)))).scalars():
+                s.delete(l)
+        s.delete(t)
+
+    def scheduled_targets(self, target_ids) -> list[dict]:
+        """Of these targets, the ones with a window on a night (in any plan): ``[{id, name, windows}]``."""
+        with self.session() as s:
+            out = {}
+            for b in s.execute(select(ObservationBlock).where(ObservationBlock.target_id.in_(list(target_ids)),
+                                                              ObservationBlock.night_id.is_not(None))).scalars():
+                out.setdefault(b.target_id, dict(id=b.target_id, name=b.target.name, windows=0))["windows"] += 1
+            return sorted(out.values(), key=lambda d: d["name"])
+
+    def delete_targets(self, target_ids, remove_blocks=False) -> dict:
+        """Delete several targets with their pointings, all or none.  Targets with a window on a night stop the
+        deletion (they are named in the error) unless ``remove_blocks`` is set; staged windows simply go."""
+        ids = list(dict.fromkeys(int(i) for i in target_ids))
+        with self.session() as s:
+            ts = [self._get(s, Target, i) for i in ids]
+            names = [t.name for t in ts]
+            if not remove_blocks:
+                on = self.scheduled_targets(ids)
+                if on:
+                    raise ValidationError(f"{len(on)} of these targets {'is' if len(on) == 1 else 'are'} on the schedule: "
+                                          + ", ".join(d["name"] for d in on[:8]) + ("…" if len(on) > 8 else ""))
+            for t in ts:
+                self._delete_target(s, t, remove_blocks=True)
+        return dict(deleted=len(names), names=names)
 
     def bulk_update_targets(self, ids, preview=False, **fields) -> list[dict]:
         """Apply the same change to many targets; ``preview=True`` returns the diff only."""
@@ -912,46 +957,55 @@ class Project(ExecutionMixin):
                                  configuration_id=p["configuration_id"], recipe_id=p["recipe_id"])
 
     def pointing_schedule(self, run_id) -> dict:
-        """Where each pointing of the run is scheduled, over every plan:
-        ``{pointing_id: {"placed": [block on a night, ...], "queued": blocks waiting in the current plan's
-        "To schedule" list}}``."""
+        """Where each pointing of the run is scheduled, over every plan.  Windows belong to targets, so a pointing
+        is scheduled where its target is: ``{pointing_id: {"placed": [window on a night, ...], "queued": windows
+        staged in the current plan}}``."""
         with self.session() as s:
             r = self._get(s, Run, run_id)
             plans = {sv.id: sv for sv in r.schedules}
             nights = {n.id: (i, n) for i, n in enumerate(sorted(r.nights, key=lambda n: n.date), 1)}
-            out = {}
+            by_target, out = {}, {}
             if not plans:
                 return out
             for b in s.execute(select(ObservationBlock).where(ObservationBlock.schedule_id.in_(list(plans)),
-                                                              ObservationBlock.pointing_id.is_not(None))).scalars():
-                o = out.setdefault(b.pointing_id, dict(placed=[], queued=0))
+                                                              ObservationBlock.target_id.is_not(None))).scalars():
+                o = by_target.setdefault(b.target_id, dict(placed=[], queued=0))
                 if b.night_id is None or b.night_id not in nights or not b.start_utc:
-                    o["queued"] += 1 if plans[b.schedule_id].active else 0        # waiting in the current plan's list
+                    o["queued"] += 1 if plans[b.schedule_id].active else 0        # staged in the current plan
                     continue
                 k, n = nights[b.night_id]
                 sv = plans[b.schedule_id]
                 o["placed"].append(dict(block_id=b.id, night_id=n.id, night_number=k, date=str(n.date), start_utc=b.start_utc,
                                         status=b.status, schedule_id=sv.id, schedule_name=sv.label, active=bool(sv.active)))
-            for o in out.values():
+            for o in by_target.values():
                 o["placed"].sort(key=lambda x: (not x["active"], x["start_utc"]))
+            for t in r.targets:
+                if t.id in by_target:
+                    for p in t.pointings:
+                        if p.role in ("science", "sky"):
+                            out[p.id] = by_target[t.id]
             return out
 
-    def _release_blocks(self, s, pointing_ids, what: str, remove_blocks: bool):
-        """Before deleting pointings: blocks still waiting in a "To schedule" list go with them; blocks placed on a
+    def _release_blocks(self, s, target_ids, what: str, remove_blocks: bool):
+        """Before deleting targets: windows still waiting in the staged list go with them; windows placed on a
         night stop the deletion unless ``remove_blocks`` is set."""
-        blocks = s.execute(select(ObservationBlock).where(ObservationBlock.pointing_id.in_(list(pointing_ids)))).scalars().all()
+        from .models import ExposureLog, LogNote
+        blocks = s.execute(select(ObservationBlock).where(ObservationBlock.target_id.in_(list(target_ids)))).scalars().all()
         placed = [b for b in blocks if b.night_id is not None]
         if placed and not remove_blocks:
             raise ValidationError(f"{what} is on the schedule ({len(placed)} block{'s' if len(placed) != 1 else ''}); "
                                   "remove it from the night first")
         for b in blocks:
+            for M in (ExposureLog, LogNote):               # the hand-kept record stays, without its block
+                for row in s.execute(select(M).where(M.block_id == b.id)).scalars():
+                    row.block_id = None
             s.delete(b)
         s.flush()
 
     def delete_pointing(self, pid, remove_blocks=False):
+        """A window belongs to the target, so deleting one of its pointings leaves the schedule as it is."""
         with self.session() as s:
             p = self._get(s, Pointing, pid)
-            self._release_blocks(s, [pid], p.name, remove_blocks)
             for l in s.execute(select(SkyLink).where((SkyLink.science_id == pid) | (SkyLink.sky_id == pid))).scalars():
                 s.delete(l)
             s.delete(p)
@@ -1085,50 +1139,84 @@ class Project(ExecutionMixin):
             for o in s.execute(select(ScheduleVersion).where(ScheduleVersion.run_id == sv.run_id)).scalars():
                 o.active = o.id == sv.id
 
-    def _block_dict(self, s, b: ObservationBlock, inst, default_cfg) -> dict:
+    # ------------------------------------------------------------ blocks: windows of the night
+    def _target_plan(self, t: Target, inst, default_cfg, default_rec) -> dict:
+        """What a target needs on sky, from its pointings: each pointing with its setup and planned exposures (a
+        reminder for the plan, nothing is scheduled from it), the time they would take together with overheads,
+        and the setups in the order they are used.  A window is compared with ``needed_s``; its length is yours."""
+        rows, seq, total, integ = [], [], 0.0, 0.0
+        for p in sorted(t.pointings, key=lambda p: (p.order or 0, p.id)):
+            if p.role not in ("science", "sky"):
+                continue
+            cfg = p.configuration or default_cfg
+            row = dict(id=p.id, name=p.name, role=p.role, ra=p.ra, dec=p.dec, pa=p.pa, notes=p.notes or "",
+                       rotdest=inst.rotdest_for(p.pa) if p.pa is not None and hasattr(inst, "rotdest_for") else None,
+                       configuration_id=cfg.id if cfg else None, configuration_name=cfg.name if cfg else None,
+                       recipe_id=None, recipe_name=None, recipe_notes="", exposure_summary="", repeats=None,
+                       total_s=None, integration_s=None, steps=[], sequence=[])
+            rec = (p.recipe or default_rec) if p.role == "science" else None
+            if rec is not None:
+                try:
+                    est = inst.estimate(rec.params, cfg.params if cfg else None, repeats=p.repeats)
+                except Exception:              # a broken preset should not take the schedule down
+                    est = None
+                row.update(recipe_id=rec.id, recipe_name=rec.name, recipe_notes=rec.notes or "")
+                if est:
+                    for st in est.get("steps") or []:   # a slicer-frame dither, as east/north for this pointing's angle
+                        if st.get("dither") and st["dither_frame"] == "slicer" and p.pa is not None:
+                            e, n = inst.dither_east_north(st["dither_a"], st["dither_b"], "slicer", p.pa)
+                            st["dither_sky"] = inst.dither_text(round(e, 2), round(n, 2), "sky")
+                    on = max(est["integration"]["blue_s"], est["integration"]["red_s"])
+                    row.update(repeats=est.get("repeats"), total_s=est["total_s"], integration_s=on,
+                               steps=est.get("steps") or [], sequence=est.get("sequence") or [],
+                               exposure_summary=inst.exposure_summary(rec.params, est.get("repeats"))
+                               if hasattr(inst, "exposure_summary") else "")
+                    total += est["total_s"]
+                    integ += on
+            if p.role == "science" and cfg is not None and (not seq or seq[-1][0] != cfg.id):
+                seq.append([cfg.id, cfg.name])
+            rows.append(row)
+        change = float(inst.overheads().get("configuration_change_s") or 0.0)
+        needed = total + change * max(len(seq) - 1, 0)
+        n_sci = sum(1 for r in rows if r["role"] == "science")
+        return dict(pointings=rows, n_science=n_sci, needed_s=round(needed, 1) if n_sci and total else None,
+                    integration_s=round(integ, 1),
+                    suggested_s=float(max(600, -(-needed // 300) * 300)) if total else 3600.0,
+                    configuration_sequence=seq, configuration_ids=[c[0] for c in seq],
+                    effective_configuration_id=seq[0][0] if seq else None,
+                    configuration_name=" → ".join(c[1] for c in seq) if seq else None)
+
+    def _block_dict(self, s, b: ObservationBlock, inst, default_cfg, plans: dict | None = None) -> dict:
         d = _ser(b, BLOCK_F)
-        cfg = b.configuration or (b.pointing.configuration if b.pointing else None) or default_cfg
-        rec = block_recipe(b)
-        d["configuration_name"] = cfg.name if cfg else None
-        d["effective_configuration_id"] = cfg.id if cfg else None
-        d["recipe_name"] = rec.name if rec else None
-        d["recipe_notes"] = (rec.notes or "") if rec else ""
-        d["effective_recipe_id"] = rec.id if rec else None
-        if rec is not None:
-            # repeats of the preset's exposure block: block override > pointing > preset default
-            reps = b.repeats if b.repeats is not None else (b.pointing.repeats if b.pointing and b.pointing.repeats is not None else None)
-            est = inst.estimate(rec.params, cfg.params if cfg else None, repeats=reps)
-            d["estimate"] = est
-            pa = b.pointing.pa if b.pointing is not None else None
-            for st in est.get("steps") or []:         # a slicer-frame dither, as east/north for this pointing's angle
-                if st.get("dither") and st["dither_frame"] == "slicer" and pa is not None:
-                    e, n = inst.dither_east_north(st["dither_a"], st["dither_b"], "slicer", pa)
-                    st["dither_sky"] = inst.dither_text(round(e, 2), round(n, 2), "sky")
-            d["effective_repeats"] = est.get("repeats")
-            d["repeats_source"] = "block" if b.repeats is not None else "pointing" if reps is not None else "preset"
-            if hasattr(inst, "exposure_summary"):
-                d["exposure_summary"] = inst.exposure_summary(rec.params, est.get("repeats"))
-            if b.duration_from_recipe:
-                d["duration_s"] = est["total_s"]
-        if b.kind == "standard" and b.duration_from_recipe and rec is None:
-            d["duration_s"] = inst.overheads()["standard_star_block_s"]
-        if b.pointing:
-            t = b.pointing.target
-            d.update(pointing_name=b.pointing.name, target_name=t.name, target_id=t.id, ra=b.pointing.ra,
-                     dec=b.pointing.dec, pa=b.pointing.pa, color=t.color, priority=t.priority,
-                     target_constraints=t.constraints or {}, role=b.pointing.role,
-                     rotdest=inst.rotdest_for(b.pointing.pa) if b.pointing.pa is not None and hasattr(inst, "rotdest_for") else None)
-            if not d["label"]:
-                d["label"] = b.pointing.name
-        elif b.standard_name:
-            from ..instruments.kcwi.standards import get_standard
-            try:
-                st = get_standard(b.standard_name)
-                d.update(ra=st["ra_deg"], dec=st["dec_deg"], target_name=st["name"], color="#c9b25e")
-            except KeyError:
-                pass
-            if not d["label"]:
-                d["label"] = b.standard_name
+        t = b.target or (b.pointing.target if b.pointing else None)
+        if t is not None:                                   # a window of the night for a target
+            plans = plans if plans is not None else {}
+            if t.id not in plans:
+                plans[t.id] = self._target_plan(t, inst, default_cfg, min(t.run.recipes, key=lambda r: r.id, default=None))
+            plan = plans[t.id]
+            first = next((p for p in plan["pointings"] if p["role"] == "science"), None)
+            d.update(plan)
+            d.update(kind="science", label=t.name, target_id=t.id, target_name=t.name, color=t.color, priority=t.priority,
+                     target_constraints=t.constraints or {},
+                     ra=t.ra if t.ra is not None else (first or {}).get("ra"),
+                     dec=t.dec if t.dec is not None else (first or {}).get("dec"))
+            if b.duration_from_recipe:                      # no length chosen yet: what its pointings would take
+                d["duration_s"] = plan["suggested_s"]
+        else:
+            cfg = (b.configuration or default_cfg) if b.kind == "standard" else b.configuration
+            d.update(configuration_name=cfg.name if cfg else None, effective_configuration_id=cfg.id if cfg else None,
+                     configuration_ids=[cfg.id] if cfg else [], configuration_sequence=[[cfg.id, cfg.name]] if cfg else [])
+            if b.kind == "standard" and b.duration_from_recipe:
+                d["duration_s"] = inst.overheads()["standard_star_block_s"]
+            if b.standard_name:
+                from ..instruments.kcwi.standards import get_standard
+                try:
+                    st = get_standard(b.standard_name)
+                    d.update(ra=st["ra_deg"], dec=st["dec_deg"], target_name=st["name"], color="#c9b25e")
+                except KeyError:
+                    pass
+                if not d["label"]:
+                    d["label"] = b.standard_name
         if d["start_utc"]:
             d["end_utc"] = _iso(Time(d["start_utc"]) + d["duration_s"] * u.s)
         return d
@@ -1139,51 +1227,77 @@ class Project(ExecutionMixin):
             inst = self.instrument(run_id, s)
             dc = self._default_config(s, run_id)
             q = select(ObservationBlock).where(ObservationBlock.schedule_id == sid).options(
-                selectinload(ObservationBlock.pointing).selectinload(Pointing.target),
-                selectinload(ObservationBlock.configuration), selectinload(ObservationBlock.recipe))
+                selectinload(ObservationBlock.target).selectinload(Target.pointings),
+                selectinload(ObservationBlock.configuration))
             if night_id != "all":
                 q = q.where(ObservationBlock.night_id == night_id) if night_id is not None else q.where(ObservationBlock.night_id.is_(None))
             blocks = s.execute(q).scalars().all()
-            out = [self._block_dict(s, b, inst, dc) for b in blocks]
+            plans = {}
+            out = [self._block_dict(s, b, inst, dc, plans) for b in blocks]
             out.sort(key=lambda d: (d["night_id"] or 0, d["start_utc"] or "9999", d["id"]))
             return out
 
-    def add_block(self, run_id, kind="science", pointing_id=None, night_id=None, start_utc=None, duration_s=None,
-                  recipe_id=None, configuration_id=None, label="", standard_name=None, schedule_id=None,
+    def _settle(self, s, b: ObservationBlock, inst, dc):
+        """Once a block is on a night its length is its own: the suggestion is written down and stops following
+        the exposure presets."""
+        if b.duration_from_recipe and b.night_id is not None and b.start_utc:
+            b.duration_s = float(self._block_dict(s, b, inst, dc)["duration_s"])
+            b.duration_from_recipe = False
+
+    def add_block(self, run_id, kind="science", target_id=None, pointing_id=None, night_id=None, start_utc=None,
+                  duration_s=None, recipe_id=None, configuration_id=None, label="", standard_name=None, schedule_id=None,
                   notes=None, locked=False) -> dict:
+        """A window for a target (``target_id``; a ``pointing_id`` is taken as its target), a standard star, or a
+        calibration / buffer block.  Without a night it waits in the staged list."""
         sid = schedule_id or self.schedule(run_id)["id"]
         with self.session() as s:
-            if pointing_id:
-                self._get(s, Pointing, pointing_id)
+            if pointing_id and not target_id:
+                target_id = self._get(s, Pointing, pointing_id).target_id
+            if target_id:
+                self._get(s, Target, target_id)
+                kind = "science"
+            elif kind in ("science", "sky"):
+                raise ValidationError("a science block needs a target")
             if standard_name:
                 from ..instruments.kcwi.standards import get_standard
                 get_standard(standard_name)
-            b = ObservationBlock(schedule_id=sid, kind=kind, pointing_id=pointing_id, night_id=night_id,
-                                 start_utc=start_utc, recipe_id=recipe_id, configuration_id=configuration_id,
-                                 label=label or "", standard_name=standard_name, notes=notes, locked=locked,
-                                 duration_s=float(duration_s or 3600.0),
+            b = ObservationBlock(schedule_id=sid, kind=kind, target_id=target_id or None, night_id=night_id,
+                                 start_utc=_minute(start_utc) if start_utc else None, configuration_id=configuration_id,
+                                 label="" if target_id else (label or ""), standard_name=standard_name, notes=notes,
+                                 locked=locked, duration_s=_whole_minutes(duration_s) if duration_s else 3600.0,
                                  duration_from_recipe=duration_s is None)
             if kind in ("buffer", "calibration", "other") and duration_s is None:
                 b.duration_from_recipe = False
                 b.duration_s = 1800.0
             s.add(b)
             s.flush()
-            return self._block_dict(s, b, self.instrument(run_id, s), self._default_config(s, run_id))
+            inst, dc = self.instrument(run_id, s), self._default_config(s, run_id)
+            self._settle(s, b, inst, dc)
+            return self._block_dict(s, b, inst, dc)
+
+    _BLOCK_EDIT = ["night_id", "label", "configuration_id", "start_utc", "duration_s", "duration_from_recipe", "locked",
+                   "status", "notes"]
 
     def update_block(self, block_id, revision=None, confirm_resize=False, **fields) -> dict:
+        """Move, lengthen or annotate a block.  Times are kept to the minute; any length is accepted."""
         with self.session() as s:
             b = self._get(s, ObservationBlock, block_id)
             self._check(b, revision)
             if b.locked and fields.get("locked", True) and any(k in fields for k in ("start_utc", "night_id", "duration_s")):
                 raise ValidationError(f"Block {b.label or b.id} is locked")
-            if "duration_s" in fields and fields["duration_s"] is not None:
-                if block_recipe(b) is not None and b.duration_from_recipe and not confirm_resize:
-                    raise ValidationError("Resizing overrides the recipe duration; resend with confirm_resize=true")
+            if fields.get("start_utc"):
+                fields["start_utc"] = _minute(fields["start_utc"])
+            if fields.get("duration_s") is not None:
+                fields["duration_s"] = _whole_minutes(fields["duration_s"])
                 fields["duration_from_recipe"] = False
-            self._apply(b, fields, BLOCK_F)
+            else:
+                fields.pop("duration_s", None)
+            self._apply(b, fields, self._BLOCK_EDIT)
             rid = b.schedule.run_id
             s.flush()
-            return self._block_dict(s, b, self.instrument(rid, s), self._default_config(s, rid))
+            inst, dc = self.instrument(rid, s), self._default_config(s, rid)
+            self._settle(s, b, inst, dc)
+            return self._block_dict(s, b, inst, dc)
 
     def delete_block(self, block_id):
         from .models import ExposureLog
@@ -1193,19 +1307,27 @@ class Project(ExecutionMixin):
                 raise ValidationError(f"{b.label or b.id} has logged frames; skip it instead of deleting")
             s.delete(b)
 
-    def queue_pointings(self, run_id, pointing_ids=None, recipe_id=None) -> list[dict]:
-        """Create unscheduled science blocks for pointings that have none yet."""
-        sched = self.schedule(run_id)
-        have = {b["pointing_id"] for b in self.list_blocks(run_id, sched["id"])}
+    def stage_targets(self, run_id, target_ids=None, schedule_id=None, again=False) -> list[dict]:
+        """Stage targets: each gets a window that waits, without a night, until you put it on one.  Targets
+        already in the plan are left alone unless ``again`` is set (a second window, e.g. on another night).
+        With no ids, every science target not yet in the plan is staged."""
+        sid = schedule_id or self.schedule(run_id)["id"]
+        have = {b["target_id"] for b in self.list_blocks(run_id, sid) if b.get("target_id")}
         made = []
-        for p in self.list_pointings(run_id):
-            if p["role"] not in ("science", "sky") or p["id"] in have:
+        for t in self.list_targets(run_id):
+            if (t["kind"] != "science") if target_ids is None else (t["id"] not in target_ids):
                 continue
-            if pointing_ids is not None and p["id"] not in pointing_ids:
+            if t["id"] in have and not again:
                 continue
-            made.append(self.add_block(run_id, kind=p["role"], pointing_id=p["id"],
-                                       recipe_id=recipe_id))      # None: follow the pointing's preset
+            made.append(self.add_block(run_id, target_id=t["id"], schedule_id=sid))
         return made
+
+    def queue_pointings(self, run_id, pointing_ids=None, recipe_id=None) -> list[dict]:
+        """Kept for older callers: stages the targets of these pointings (see :meth:`stage_targets`)."""
+        if pointing_ids is None:
+            return self.stage_targets(run_id)
+        tids = {p["target_id"] for p in self.list_pointings(run_id) if p["id"] in set(pointing_ids)}
+        return self.stage_targets(run_id, sorted(tids))
 
     def pack_night(self, run_id, night_id, order: list[int] | None = None, schedule_id=None, start_utc=None) -> list[dict]:
         """Place blocks back-to-back from the night start in ``order`` (locked blocks stay put)."""
@@ -1215,10 +1337,10 @@ class Project(ExecutionMixin):
         w = self.night_window(n, site.key, self._constraints(run, site).twilight)
         blocks = self.list_blocks(run_id, schedule_id, night_id=night_id)
         queue = self.list_blocks(run_id, schedule_id, night_id=None)
-        byid = {b["id"]: b for b in blocks + queue}      # queued blocks may be pulled onto the night
+        byid = {b["id"]: b for b in blocks + queue}      # staged blocks may be pulled onto the night
         order = [i for i in (order or [b["id"] for b in blocks]) if i in byid]
         locked = sorted([b for b in blocks if b["locked"] and b["start_utc"]], key=lambda b: b["start_utc"])
-        cursor = Time(start_utc or w["start_utc"])
+        cursor = Time(_minute(start_utc or w["start_utc"], "up"))
         for i in order:
             b = byid[i]
             if b["locked"]:
@@ -1237,19 +1359,22 @@ class Project(ExecutionMixin):
         return self.list_blocks(run_id, schedule_id, night_id=night_id)
 
     def schedule_block_at(self, run_id, block_id, night_id, start_utc=None) -> dict:
-        """Move a block onto a night (appends after the last block if no start given)."""
+        """Put a block on a night, at ``start_utc`` or after the last block there."""
         if start_utc is None:
-            blocks = [b for b in self.list_blocks(run_id, night_id=night_id) if b["start_utc"]]
+            with self.session() as s:
+                sid = self._get(s, ObservationBlock, block_id).schedule_id
+            blocks = [b for b in self.list_blocks(run_id, sid, night_id=night_id) if b["start_utc"] and b["id"] != block_id]
             if blocks:
                 start_utc = max(b["end_utc"] for b in blocks)
             else:
                 run = self.get_run(run_id)
                 n = next(x for x in run["nights"] if x["id"] == night_id)
                 site = get_site(run["observatory"])
-                start_utc = self.night_window(n, site.key, self._constraints(run, site).twilight)["start_utc"]
+                start_utc = _minute(self.night_window(n, site.key, self._constraints(run, site).twilight)["start_utc"], "up")
         return self.update_block(block_id, night_id=night_id, start_utc=start_utc)
 
     def unschedule_block(self, block_id) -> dict:
+        """Back to the staged list (it keeps the length you gave it)."""
         return self.update_block(block_id, night_id=None, start_utc=None)
 
     def validate_night(self, run_id, night_id, schedule_id=None) -> dict:
@@ -1259,16 +1384,110 @@ class Project(ExecutionMixin):
         site = get_site(run["observatory"])
         cons = self._constraints(run, site)
         w = self.night_window(n, site.key, cons.twilight)
-        blocks = self.list_blocks(run_id, schedule_id, night_id=night_id)
+        every = self.list_blocks(run_id, schedule_id)
+        blocks = [b for b in every if b["night_id"] == night_id]
+        windows = {}                                     # per target: its windows on all nights of this plan
+        for b in every:
+            if b.get("target_id") and b["night_id"] and b["start_utc"]:
+                windows.setdefault(b["target_id"], []).append(b["duration_s"])
         inst = self.instrument(run_id)
-        return validate_blocks(blocks, w, site, cons, inst, standards_needed=self._configs_needing_standards(run_id, schedule_id))
+        return validate_blocks(blocks, w, site, cons, inst, target_windows=windows,
+                               standards_needed=self._configs_needing_standards(run_id, schedule_id, every))
 
-    def _configs_needing_standards(self, run_id, schedule_id=None) -> dict:
+    def _configs_needing_standards(self, run_id, schedule_id=None, blocks=None) -> dict:
         """{config_id: has_standard_scheduled} across the whole run."""
-        blocks = self.list_blocks(run_id, schedule_id)
-        used = {b["effective_configuration_id"] for b in blocks if b["kind"] == "science" and b["night_id"]}
+        blocks = blocks if blocks is not None else self.list_blocks(run_id, schedule_id)
+        used = {c for b in blocks if b["kind"] == "science" and b["night_id"] for c in b.get("configuration_ids") or []}
         with_std = {b["effective_configuration_id"] for b in blocks if b["kind"] == "standard" and b["night_id"]}
         return {c: (c in with_std) for c in used if c}
+
+    def _convert_pointing_blocks(self) -> int:
+        """Blocks written before 0.12 scheduled single pointings.  Turn them into windows: on a night, neighbouring
+        blocks of one target become one window from the first start to the last end; pointings that were only
+        waiting become one staged window for their target (or nothing, if the target already has a window).
+        Returns the number of old blocks handled; does nothing when there are none."""
+        from .models import ExposureLog, LogNote
+        with self.session() as s:
+            old = s.execute(select(ObservationBlock).where(ObservationBlock.pointing_id.is_not(None))).scalars().all()
+            if not old:
+                return 0
+
+            def drop(blocks, keep=None):
+                for b in blocks:
+                    for M in (ExposureLog, LogNote):
+                        for row in s.execute(select(M).where(M.block_id == b.id)).scalars():
+                            row.block_id = keep.id if keep is not None else None
+                    s.delete(b)
+
+            def window(b, tid, others=()):
+                bs = [b, *others]
+                st = {x.status for x in bs}
+                notes = list(dict.fromkeys(x.notes.strip() for x in bs if x.notes and x.notes.strip()))
+                b.target_id, b.pointing_id, b.kind, b.label = tid, None, "science", ""
+                b.recipe_id = b.repeats = b.configuration_id = None
+                b.locked, b.status = any(x.locked for x in bs), (st.pop() if len(st) == 1 else "planned")
+                b.actual_start_utc = min((x.actual_start_utc for x in bs if x.actual_start_utc), default=None)
+                b.actual_end_utc = max((x.actual_end_utc for x in bs if x.actual_end_utc), default=None)
+                b.notes = "\n".join(notes) or None
+                b.revision = (b.revision or 0) + 1
+
+            for sid in sorted({b.schedule_id for b in old}):
+                sv = s.get(ScheduleVersion, sid)
+                inst, dc = get_instrument(sv.run.instrument), self._default_config(s, sv.run_id)
+                info = {}                                   # block id -> (target id, end time under the old rules)
+                for b in sv.blocks:
+                    if b.pointing is None:
+                        continue
+                    dur, rec = float(b.duration_s or 3600.0), block_recipe(b)
+                    if b.duration_from_recipe and rec is not None:
+                        cfg = b.configuration or b.pointing.configuration or dc
+                        reps = b.repeats if b.repeats is not None else b.pointing.repeats
+                        try:
+                            dur = float(inst.estimate(rec.params, cfg.params if cfg else None, repeats=reps)["total_s"])
+                        except Exception:
+                            pass
+                    info[b.id] = (b.pointing.target_id, dur)
+                placed = sorted((b for b in sv.blocks if b.night_id is not None and b.start_utc),
+                                key=lambda b: (b.night_id, b.start_utc, b.id))
+                groups = []
+                for b in placed:
+                    tid = info.get(b.id, (None, 0))[0]
+                    if tid is None:
+                        groups.append(None)                 # a standard, calibration or buffer separates windows
+                    elif groups and groups[-1] and groups[-1][0] == (b.night_id, tid):
+                        groups[-1][1].append(b)
+                    else:
+                        groups.append(((b.night_id, tid), [b]))
+                on_night, done, last = set(), set(), {}
+                for g in groups:
+                    if not g:
+                        continue
+                    (night, tid), bs = g
+                    start = _minute(bs[0].start_utc)
+                    if night in last and Time(bs[0].start_utc) >= last[night][0] - 1 * u.s:
+                        start = max(start, last[night][1])   # rounding must not make neighbours overlap
+                    end = max((Time(b.start_utc) + info[b.id][1] * u.s for b in bs), key=lambda t: t.jd)
+                    last[night] = (end, _minute(end))
+                    window(bs[0], tid, bs[1:])
+                    bs[0].start_utc = start
+                    bs[0].duration_s = _whole_minutes((Time(_minute(end)) - Time(start)).to_value(u.s))
+                    bs[0].duration_from_recipe = False
+                    drop(bs[1:], keep=bs[0])
+                    on_night.add(tid)
+                    done.update(b.id for b in bs)
+                waiting = {}
+                for b in sv.blocks:
+                    if b.id in info and b.id not in done:                 # not merged above: without a night or a time
+                        waiting.setdefault(info[b.id][0], []).append(b)
+                for tid, bs in waiting.items():
+                    if tid in on_night:
+                        drop(bs)
+                        continue
+                    window(bs[0], tid, bs[1:])
+                    bs[0].night_id = bs[0].start_utc = None
+                    bs[0].duration_from_recipe = True
+                    drop(bs[1:], keep=bs[0])
+            return len(old)
 
     # ------------------------------------------------------------ budget / readiness
     def budget(self, run_id, schedule_id=None) -> dict:
@@ -1285,8 +1504,8 @@ class Project(ExecutionMixin):
                 continue
             nb = [b for b in blocks if b["night_id"] == n["id"] and b["start_utc"]]
             alloc = float(n["allocation_hours"] or w["hours"])
-            sci_int = sum(max(b.get("estimate", {}).get("integration", {}).get("blue_s", 0),
-                              b.get("estimate", {}).get("integration", {}).get("red_s", 0)) for b in nb if b["kind"] in ("science", "sky")) / 3600
+            # exposure time planned for the target, at most what fits in its window
+            sci_int = sum(min(b.get("integration_s") or 0, b["duration_s"]) for b in nb if b["kind"] == "science") / 3600
             sched = sum(b["duration_s"] for b in nb) / 3600
             cal = sum(b["duration_s"] for b in nb if b["kind"] in ("standard", "calibration")) / 3600
             buf = sum(b["duration_s"] for b in nb if b["kind"] == "buffer") / 3600
@@ -1331,25 +1550,28 @@ class Project(ExecutionMixin):
 
     # ------------------------------------------------------------ exports
     def block_starlist_line(self, block_id, style="keck") -> str:
-        """The Keck starlist line for one block, formatted exactly as in the exported starlist."""
+        """The Keck starlist lines for one block (one per pointing of its target), formatted exactly as in the
+        exported starlist."""
         from ..exporters.starlist import StarlistEntry, write_starlist
         from ..instruments.kcwi.standards import get_standard
         with self.session() as s:
             b = self._get(s, ObservationBlock, block_id)
             run_id = b.schedule.run_id
-            p = b.pointing
             std = b.standard_name
-            if p is not None:
-                e = StarlistEntry(name=p.name, ra=p.ra, dec=p.dec, pa=self.instrument(run_id).rotdest_for(p.pa),
-                                  raoffset=p.raoffset, decoffset=p.decoffset)
+            if b.target is not None:                     # a target's window: one line per pointing
+                inst = self.instrument(run_id)
+                es = [StarlistEntry(name=p.name, ra=p.ra, dec=p.dec, pa=inst.rotdest_for(p.pa), raoffset=p.raoffset,
+                                    decoffset=p.decoffset) for p in sorted(b.target.pointings, key=lambda p: (p.order or 0, p.id))]
+                if not es:
+                    raise ValidationError(f"{b.target.name} has no pointings yet")
             elif std:
                 st = get_standard(std)
-                e = StarlistEntry(name=st["name"], ra=st["ra_deg"], dec=st["dec_deg"], vmag=st["vmag"],
-                                  pmra_s_per_yr=st["pmra_s_per_yr"], pmdec_arcsec_per_yr=st["pmdec_arcsec_per_yr"])
+                es = [StarlistEntry(name=st["name"], ra=st["ra_deg"], dec=st["dec_deg"], vmag=st["vmag"],
+                                    pmra_s_per_yr=st["pmra_s_per_yr"], pmdec_arcsec_per_yr=st["pmdec_arcsec_per_yr"])]
             else:
                 raise ValidationError("this block has no coordinates (calibration or buffer)")
-        text, _ = write_starlist([e], header=None, style=style, comments=False)
-        return next(l for l in text.splitlines() if l.strip() and not l.startswith("#"))
+        text, _ = write_starlist(es, header=None, style=style, comments=False)
+        return "\n".join(l for l in text.splitlines() if l.strip() and not l.startswith("#"))
 
     def pointing_starlist(self, pointing_ids, style="keck") -> list[str]:
         """Keck starlist lines for pointings (same format as the exported starlist), in the order given."""
@@ -1378,17 +1600,22 @@ class Project(ExecutionMixin):
             seen = set()
             pts = {p["id"]: p for p in self.list_pointings(run_id)}
             for b in blocks:
-                if b.get("pointing_id") and b["pointing_id"] not in seen:
-                    p = pts[b["pointing_id"]]
+                for p in (x for x in pts.values() if b.get("target_id") and x["target_id"] == b["target_id"]):
+                    if p["id"] in seen or p["role"] == "sky":      # sky pointings follow the science pointing they serve
+                        continue
                     entries.append(StarlistEntry(name=p["name"], ra=p["ra"], dec=p["dec"], pa=inst.rotdest_for(p["pa"]),
                                                  raoffset=p["raoffset"], decoffset=p["decoffset"]))
-                    seen.add(b["pointing_id"])
+                    seen.add(p["id"])
                     for sk in p.get("sky_ids", []):
-                        if include_sky and sk not in seen:
+                        if include_sky and sk not in seen and sk in pts:
                             q = pts[sk]
                             entries.append(StarlistEntry(name=q["name"], ra=q["ra"], dec=q["dec"], pa=inst.rotdest_for(q["pa"]),
                                                          comment=f"sky for {p['name']}"))
                             seen.add(sk)
+                for q in (x for x in pts.values() if include_sky and b.get("target_id") and x["target_id"] == b["target_id"]):
+                    if q["id"] not in seen and q["role"] == "sky":   # a sky pointing not linked to a science one
+                        entries.append(StarlistEntry(name=q["name"], ra=q["ra"], dec=q["dec"], pa=inst.rotdest_for(q["pa"])))
+                        seen.add(q["id"])
                 if b.get("standard_name"):
                     stds.append(b["standard_name"])
         else:

@@ -48,28 +48,113 @@ def test_exposure_summary():
     assert exposure_summary(dict(n_exp=3, exptime_s=1200)) == "3×1200 s"
 
 
-def test_pointing_and_block_repeats(project):
+def test_a_window_lists_its_pointings(project):
+    """A block is a window for a target.  Exposures stay on the pointings: the window shows them and what they
+    would take together, and follows them when they change, but its own length is never set from them."""
     r = project.create_run("blocks")
     rid = r["id"]
+    n = project.add_night(rid, "2027-03-09")
     rec = project.add_recipe(rid, "990/3x300", BLOCK)
-    assert rec["params"]["sky_pattern"] == "between"
     t = project.add_target(rid, "X", ra=150.0, dec=10.0)
     p1 = project.add_pointing(t["id"], pa=0, recipe_id=rec["id"])
     p2 = project.add_pointing(t["id"], pa=0, east_arcsec=20, recipe_id=rec["id"])
     project.update_pointing(p2["id"], repeats=5)
-    project.queue_pointings(rid)
-    by = {b["pointing_id"]: b for b in project.list_blocks(rid)}
-    assert by[p1["id"]]["recipe_id"] is None and by[p1["id"]]["effective_recipe_id"] == rec["id"]
-    assert by[p1["id"]]["effective_repeats"] == 3 and by[p1["id"]]["repeats_source"] == "preset"
-    assert by[p2["id"]]["effective_repeats"] == 5 and by[p2["id"]]["repeats_source"] == "pointing"
-    assert by[p2["id"]]["duration_s"] > by[p1["id"]]["duration_s"]
-    b = project.update_block(by[p1["id"]]["id"], repeats=2)
-    assert b["effective_repeats"] == 2 and b["repeats_source"] == "block"
-    # a queued block follows its pointing when the pointing's preset changes
+    project.add_pointing(t["id"], pa=0, east_arcsec=90, role="sky")
+    (b,) = project.stage_targets(rid)
+    assert project.stage_targets(rid) == []                                # already in the plan
+    q = {x["id"]: x for x in b["pointings"]}
+    assert b["label"] == "X" and b["target_id"] == t["id"] and b["n_science"] == 2 and len(q) == 3
+    assert q[p1["id"]]["repeats"] == 3 and q[p2["id"]]["repeats"] == 5 and q[p2["id"]]["total_s"] > q[p1["id"]]["total_s"]
+    assert b["needed_s"] == pytest.approx(q[p1["id"]]["total_s"] + q[p2["id"]]["total_s"], abs=0.2)
+    assert b["duration_from_recipe"] and b["duration_s"] >= b["needed_s"] and b["duration_s"] % 300 == 0   # a suggestion
+    placed = project.schedule_block_at(rid, b["id"], n["id"])
+    assert not placed["duration_from_recipe"] and placed["duration_s"] == b["duration_s"]
+    # shorter exposures later: the window keeps its length, only what the pointings need changes
     other = project.add_recipe(rid, "short", dict(n_exp=2, exptime_s=600))
-    project.update_pointing(p2["id"], recipe_id=other["id"])
-    b2 = next(b for b in project.list_blocks(rid) if b["pointing_id"] == p2["id"])
-    assert b2["effective_recipe_id"] == other["id"]
+    project.update_pointing(p2["id"], recipe_id=other["id"], repeats=None)
+    after = project.get_block(b["id"])
+    assert after["duration_s"] == placed["duration_s"] and after["needed_s"] < b["needed_s"]
+    assert next(x for x in after["pointings"] if x["id"] == p2["id"])["recipe_name"] == "short"
+
+
+def test_short_window_warning_and_setup_changes(project):
+    r = project.create_run("warn", default_config=dict(name="BL", slicer="medium", blue_grating="BL", blue_cwave=4550.0))
+    rid = r["id"]
+    bm = project.add_configuration(rid, "BM", dict(slicer="small", blue_grating="BM", blue_cwave=4800.0))
+    n = project.add_night(rid, "2027-03-09")
+    project.add_recipe(rid, "3x1200", dict(n_exp=3, exptime_s=1200))
+    a = project.add_target(rid, "A", ra=183.91, dec=36.33)
+    project.add_pointing(a["id"], pa=0)
+    project.add_pointing(a["id"], pa=0, east_arcsec=20)
+    c = project.add_target(rid, "C", ra=190.0, dec=30.0)
+    project.add_pointing(c["id"], pa=0, configuration_id=bm["id"])
+    project.add_pointing(c["id"], pa=0, east_arcsec=20)                    # back to BL: a change inside the target
+    wa = project.add_block(rid, target_id=a["id"], night_id=n["id"], start_utc="2027-03-10T08:00:17Z", duration_s=45 * 60)
+    wc = project.add_block(rid, target_id=c["id"], night_id=n["id"], start_utc="2027-03-10T09:00:00Z")
+    assert wa["start_utc"] == "2027-03-10T08:00:00Z" and wa["needed_s"] > 2 * 3600
+    v = project.validate_night(rid, n["id"])
+    short = [i for i in v["blocks"][wa["id"]] if i["code"] == "short"]
+    assert len(short) == 1 and short[0]["level"] == "warning" and "45 min window" in short[0]["message"] and "2 pointings" in short[0]["message"]
+    assert not [i for i in v["blocks"][wc["id"]] if i["code"] == "short"]   # placed at its suggested length
+    # a second window for A: the two are judged together
+    wa2 = project.add_block(rid, target_id=a["id"], night_id=n["id"], start_utc="2027-03-10T13:00:00Z", duration_s=30 * 60)
+    v = project.validate_night(rid, n["id"])
+    assert "2 windows add up to 75 min" in next(i for i in v["blocks"][wa2["id"]] if i["code"] == "short")["message"]
+    project.update_block(wa2["id"], duration_s=wa["needed_s"])
+    assert not any(i["code"] == "short" for x in project.validate_night(rid, n["id"])["blocks"].values() for i in x)
+    # setup changes are listed, not flagged: BL -> BM going into C, BM -> BL inside C, none going back to A
+    sw = [(x["label"], x["within"], x["from_name"], x["to_name"]) for x in v["switches"]]
+    assert sw == [("C", False, "BL", "BM"), ("C", True, "BM", "BL")] and v["switches"][0]["minutes"] > 0
+    assert wc["configuration_name"] == "BM → BL" and not any(i["code"] == "config_change" for x in v["blocks"].values() for i in x)
+    empty = project.add_target(rid, "E", ra=185.0, dec=30.0)
+    we = project.add_block(rid, target_id=empty["id"], night_id=n["id"], start_utc="2027-03-10T12:15:00Z", duration_s=1800)
+    assert [i["code"] for i in project.validate_night(rid, n["id"])["blocks"][we["id"]]] == ["no_pointings"]
+
+
+def test_old_pointing_blocks_become_target_windows(project):
+    """Databases and archives from before 0.12 scheduled every pointing; opening one merges them."""
+    from sqlalchemy import select
+    from obsplan.project import Project
+    from obsplan.project.models import ObservationBlock
+    rid = project.create_run("old")["id"]
+    n = project.add_night(rid, "2027-03-09")
+    rec = project.add_recipe(rid, "2x600", dict(n_exp=2, exptime_s=600))
+    one = project.estimate_recipe(rid, rec["params"])["total_s"]
+    a = project.add_target(rid, "A", ra=183.91, dec=36.33)
+    b = project.add_target(rid, "B", ra=190.0, dec=30.0)
+    c = project.add_target(rid, "C", ra=170.0, dec=20.0)
+    pa = [project.add_pointing(a["id"], pa=0, east_arcsec=20 * k, recipe_id=rec["id"])["id"] for k in range(3)]
+    pb = [project.add_pointing(b["id"], pa=0, east_arcsec=20 * k, recipe_id=rec["id"])["id"] for k in range(2)]
+    pc = [project.add_pointing(c["id"], pa=0, east_arcsec=20 * k, recipe_id=rec["id"])["id"] for k in range(2)]
+    sid = project.schedule(rid)["id"]
+    std = project.add_block(rid, kind="standard", standard_name="g191b2b", night_id=n["id"], start_utc="2027-03-10T09:10:00Z")
+    old = lambda pid, start=None, **kw: ObservationBlock(schedule_id=sid, kind="science", pointing_id=pid, start_utc=start,
+                                                         night_id=n["id"] if start else None, **kw)
+    with project.session() as s:
+        s.add_all([old(pa[0], "2027-03-10T08:00:42Z", notes="first"), old(pa[1], "2027-03-10T08:30:00Z", locked=True),
+                   old(pb[0], "2027-03-10T09:30:00Z", duration_s=1500.0, duration_from_recipe=False),
+                   old(pa[2], "2027-03-10T10:00:00Z"),                      # A again, after B: a window of its own
+                   old(pb[1]),                                              # B is on the night: this waiting one goes
+                   old(pc[0]), old(pc[1], notes="both")])                   # C only waiting: one staged window
+    again = Project(project.path)
+    assert again.migration["merged_blocks"] == 7 and Project(project.path).migration["merged_blocks"] == 0
+    blocks = again.list_blocks(rid)
+    with again.session() as s:
+        assert not s.execute(select(ObservationBlock).where(ObservationBlock.pointing_id.is_not(None))).first()
+    on = [(x["label"], x["start_utc"], x["duration_s"]) for x in blocks if x["night_id"]]
+    assert on == [("A", "2027-03-10T08:01:00Z", 60 * round((30 * 60 + one) / 60) - 60), ("g191b2b", std["start_utc"], std["duration_s"]),
+                  ("B", "2027-03-10T09:30:00Z", 1500.0), ("A", "2027-03-10T10:00:00Z", 60 * round(one / 60))]
+    first = next(x for x in blocks if x["night_id"])
+    assert first["locked"] and first["notes"] == "first" and not first["duration_from_recipe"] and first["n_science"] == 3
+    staged = [x for x in blocks if not x["night_id"]]
+    assert [(x["label"], x["notes"], x["duration_from_recipe"]) for x in staged] == [("C", "both", True)]
+    # an archive written before 0.12 is converted when imported
+    arch = again.export_run_archive(rid)
+    for row in arch["tables"]["blocks"]:
+        if row["target_id"] == c["id"]:
+            row.update(target_id=None, pointing_id=pc[0])
+    imp = again.import_run_archive(arch, rename="old copy")
+    assert [x["label"] for x in again.list_blocks(imp["run_id"]) if not x["night_id"]] == ["C"]
 
 
 def test_night_log_expands_the_sequence(project):
@@ -106,8 +191,7 @@ def test_log_setups_from_configurations(project):
     t = project.add_target(rid, "X", ra=183.91, dec=36.33)
     p1 = project.add_pointing(t["id"], pa=0)
     p2 = project.add_pointing(t["id"], pa=0, east_arcsec=20, configuration_id=other["id"])
-    project.add_block(rid, pointing_id=p1["id"], night_id=n["id"], start_utc="2027-03-10T08:00:00Z")
-    project.add_block(rid, pointing_id=p2["id"], night_id=n["id"], start_utc="2027-03-10T11:00:00Z")
+    project.add_block(rid, target_id=t["id"], night_id=n["id"], start_utc="2027-03-10T08:00:00Z")
     rows = rows_from_plan(project, rid, n["id"])
     seps = [x["target"] for x in rows if x["kind"] == "separator"]
     assert seps == ["BL 4550 / RL 7150 (medium)", "BM 4800 (small)"]
@@ -124,33 +208,60 @@ def test_night_log_follows_a_step_by_step_preset(project):
     rec = project.add_recipe(rid, "core", dict(steps=steps))
     t = project.add_target(rid, "X", ra=183.91, dec=36.33)
     pt = project.add_pointing(t["id"], pa=0, recipe_id=rec["id"])
-    b = project.add_block(rid, pointing_id=pt["id"], night_id=n["id"], start_utc="2027-03-10T10:00:00Z")
-    assert b["exposure_summary"] == "2 steps + 1 sky" and [s["label"] for s in b["estimate"]["steps"]] == ["Sky 1", "Short", "Deep 1"]
-    assert b["duration_s"] == b["estimate"]["total_s"]
+    b = project.add_block(rid, target_id=t["id"], night_id=n["id"], start_utc="2027-03-10T10:00:00Z")
+    (q,) = b["pointings"]
+    assert q["exposure_summary"] == "2 steps + 1 sky" and [s["label"] for s in q["steps"]] == ["Sky 1", "Short", "Deep 1"]
+    assert b["needed_s"] == q["total_s"] <= b["duration_s"] < q["total_s"] + 300
     rows = [x for x in rows_from_plan(project, rid, n["id"]) if (x.get("target") or "").startswith(pt["name"])]
     assert [(x["target"], x["obs_type"], x["b_notes"]) for x in rows] == [
         (pt["name"] + "_sky", "sky", "Sky 1"), (pt["name"], "sci", "Short"), (pt["name"], "sci", ""), (pt["name"], "sci", "Deep 1")]
     assert rows[1]["r_exptime"] == "" and float(rows[3]["r_exptime"]) == 300 and "2 red" in rows[3]["r_notes"]
 
 
-def test_deleting_a_pointing_and_where_it_is_scheduled(project):
-    """Blocks waiting in "To schedule" never stop a deletion; blocks placed on a night do, unless asked to remove them."""
+def test_deleting_targets_and_where_they_are_scheduled(project):
+    """Staged windows never stop a deletion; windows on a night do, unless asked to remove them.  A window belongs
+    to the target, so deleting one of its pointings leaves the schedule alone."""
     rid = project.create_run("del")["id"]
     n = project.add_night(rid, "2027-03-09")
-    t = project.add_target(rid, "X", ra=183.91, dec=36.33)
-    a, b, c = (project.add_pointing(t["id"], pa=0) for _ in range(3))
-    project.queue_pointings(rid)                                           # all three wait in "To schedule"
+    t, u, w = (project.add_target(rid, nm, ra=183.91, dec=36.33) for nm in "XYZ")
+    a, b = (project.add_pointing(t["id"], pa=0) for _ in range(2))
+    project.add_pointing(u["id"], pa=0)
+    staged = project.stage_targets(rid)
+    assert [x["label"] for x in staged] == ["X", "Y", "Z"]
     assert project.pointing_schedule(rid)[a["id"]] == dict(placed=[], queued=1)
-    project.delete_pointing(a["id"])                                       # not on a night: goes, with its waiting block
-    blk = next(x for x in project.list_blocks(rid) if x["pointing_id"] == b["id"])
-    project.update_block(blk["id"], night_id=n["id"], start_utc="2027-03-10T10:00:00Z")
+    blk = project.schedule_block_at(rid, staged[0]["id"], n["id"])
     s = project.pointing_schedule(rid)[b["id"]]
     assert s["queued"] == 0 and [(x["night_number"], x["date"], x["active"], x["block_id"]) for x in s["placed"]] == [(1, "2027-03-09", True, blk["id"])]
-    with pytest.raises(ValidationError, match="on the schedule"):
-        project.delete_pointing(b["id"])
+    project.delete_pointing(a["id"])                                       # the window stays
+    assert project.get_block(blk["id"])["n_science"] == 1
     with pytest.raises(ValidationError, match="on the schedule"):
         project.delete_target(t["id"])
-    project.delete_pointing(b["id"], remove_blocks=True)
-    assert [x["pointing_id"] for x in project.list_blocks(rid)] == [c["id"]]
-    project.delete_target(t["id"])                                         # only a waiting block left
-    assert project.list_blocks(rid) == [] and project.list_targets(rid) == []
+    # several at once: all or none
+    assert project.scheduled_targets([t["id"], u["id"], w["id"]]) == [dict(id=t["id"], name="X", windows=1)]
+    with pytest.raises(ValidationError, match="1 of these targets is on the schedule: X"):
+        project.delete_targets([t["id"], u["id"]])
+    assert len(project.list_targets(rid)) == 3
+    assert project.delete_targets([u["id"], w["id"]]) == dict(deleted=2, names=["Y", "Z"])     # only staged: they go
+    assert project.delete_targets([t["id"]], remove_blocks=True)["deleted"] == 1
+    assert project.list_blocks(rid) == [] and project.list_targets(rid) == [] and project.list_pointings(rid) == []
+
+
+def test_bulk_delete_and_stage_over_http(tmp_path):
+    from fastapi.testclient import TestClient
+    from obsplan.project import Project
+    from obsplan.web.app import create_app
+    db = tmp_path / "web.sqlite"
+    p = Project(db)
+    rid = p.create_run("http")["id"]
+    n = p.add_night(rid, "2027-03-09")
+    ids = [p.add_target(rid, nm, ra=183.91, dec=36.33)["id"] for nm in "ABC"]
+    c = TestClient(create_app(str(db)))
+    made = c.post(f"/api/runs/{rid}/stage", json={"target_ids": ids[:2]}).json()
+    assert [b["label"] for b in made] == ["A", "B"] and c.post(f"/api/runs/{rid}/stage", json={"target_ids": ids[:2]}).json() == []
+    assert len(c.post(f"/api/runs/{rid}/stage", json={"target_ids": ids[:1], "again": True}).json()) == 1
+    assert c.post(f"/api/runs/{rid}/blocks/{made[0]['id']}/schedule", json={"night_id": n["id"]}).status_code == 200
+    assert [x["name"] for x in c.post(f"/api/runs/{rid}/targets/delete", json={"ids": ids, "check": True}).json()["scheduled"]] == ["A"]
+    r = c.post(f"/api/runs/{rid}/targets/delete", json={"ids": ids})
+    assert r.status_code == 422 and "on the schedule: A" in r.json()["error"]["message"] and len(c.get(f"/api/runs/{rid}/targets").json()) == 3
+    assert c.post(f"/api/runs/{rid}/targets/delete", json={"ids": ids, "remove_blocks": True}).json()["deleted"] == 3
+    assert c.get(f"/api/runs/{rid}/targets").json() == [] and c.get(f"/api/runs/{rid}/blocks").json() == []

@@ -115,10 +115,24 @@ function targetsPage() {
       this.$nextTick(() => { const el = document.querySelector(`.sheet [data-col="${c}"][data-row="${r}"]`); if (el) { el.focus(); if (el.select) el.select(); } });
     },
     async queueTargets(ids) {
-      const pts = (await OP.get(`/api/runs/${OP.runId}/pointings`)).filter((p) => ids.includes(p.target_id)).map((p) => p.id);
-      if (!pts.length) return OP.toast("No pointings yet for these targets", "error");
-      const r = await OP.post(`/api/runs/${OP.runId}/queue`, { pointing_ids: pts });
-      OP.toast(r.length ? `${r.length} block(s) added to “To schedule”` : "Already in the schedule", "ok");
+      const r = await OP.post(`/api/runs/${OP.runId}/stage`, { target_ids: ids });
+      OP.toast(r.length ? `${r.length} target${r.length === 1 ? "" : "s"} staged on the Schedule page` : "Already staged or on a night", "ok");
+    },
+    // delete the ticked targets with their pointings; says first which of them are on the schedule
+    async deleteChecked() {
+      const ids = this.checked.filter((id) => this.targets.some((t) => t.id === id)); if (!ids.length) return;
+      const names = ids.map((id) => this.targets.find((t) => t.id === id).name);
+      const on = (await OP.post(`/api/runs/${OP.runId}/targets/delete`, { ids, check: true })).scheduled;
+      const nPts = ids.reduce((a, id) => a + (this.targets.find((t) => t.id === id).n_pointings || 0), 0);
+      const list = names.slice(0, 12).join(", ") + (names.length > 12 ? `, and ${names.length - 12} more` : "");
+      let msg = `Delete ${ids.length} target${ids.length === 1 ? "" : "s"}` + (nPts ? ` and ${nPts === 1 ? "its pointing" : `their ${nPts} pointings`}` : "") + `?\n\n${list}`;
+      if (on.length) msg += `\n\n${on.length === 1 ? "One is" : on.length + " are"} on the schedule (${on.map((d) => d.name).join(", ")}); ${on.length === 1 ? "its windows" : "their windows"} will be removed from the nights too.`;
+      msg += "\n\nThis cannot be undone from the page; the automatic backups in your data folder keep earlier copies.";
+      if (!(await OP.confirm(msg, { ok: on.length ? "Delete and unschedule" : `Delete ${ids.length}`, danger: true }))) return;
+      const r = await OP.post(`/api/runs/${OP.runId}/targets/delete`, { ids, remove_blocks: true });
+      this.checked = []; if (this.sel && ids.includes(this.sel.id)) this.sel = null;
+      OP.toast(`${r.deleted} target${r.deleted === 1 ? "" : "s"} deleted`, "ok");
+      await this.load();
     },
     async resolve(t) {
       const r = await OP.post(`/api/targets/${t.id}/resolve`, {});

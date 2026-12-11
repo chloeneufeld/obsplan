@@ -6,7 +6,7 @@ Intended science, planned execution and actual execution are separate:
          ├─ TargetGroup ── Target ── Pointing ──┬─ SkyLink (science ↔ sky)
          ├─ Configuration (immutable revisions)  │
          ├─ ExposureRecipe                       │
-         └─ ScheduleVersion ── ObservationBlock ─┘ (night, pointing, config, recipe)
+         └─ ScheduleVersion ── ObservationBlock    (night, target window | standard | calibration | buffer)
                                    └─ ExposureLog (actual frames; P2)
 
 All coordinates are ICRS degrees, PAs degrees E of N, durations seconds,
@@ -21,7 +21,7 @@ import datetime as dt
 from sqlalchemy import (JSON, Boolean, Float, ForeignKey, Integer, String, Text, DateTime, UniqueConstraint)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-SCHEMA_VERSION = 5   # 5: exposure-block repeats; 3: per-run exposure identity + provenance (Alembic from here on); 4: night_logs
+SCHEMA_VERSION = 6   # 6: blocks are per-target windows; 5: exposure-block repeats; 3: per-run exposure identity + provenance (Alembic from here on); 4: night_logs
 
 
 def _now():
@@ -216,14 +216,17 @@ class ObservationBlock(Revisioned, Base):
     night_id: Mapped[int | None] = mapped_column(ForeignKey("nights.id"), nullable=True)  # None = queue
     kind: Mapped[str] = mapped_column(String, default="science")  # science|sky|standard|calibration|buffer|other
     label: Mapped[str] = mapped_column(String, default="")
+    # A science block is a window of the night for one target (all of its pointings).  ``pointing_id`` is only
+    # set on blocks written before 0.12, which scheduled each pointing; those are merged into windows when opened.
+    target_id: Mapped[int | None] = mapped_column(ForeignKey("targets.id"), nullable=True)
     pointing_id: Mapped[int | None] = mapped_column(ForeignKey("pointings.id"), nullable=True)
     standard_name: Mapped[str | None] = mapped_column(String, nullable=True)
     configuration_id: Mapped[int | None] = mapped_column(ForeignKey("configurations.id"), nullable=True)
     recipe_id: Mapped[int | None] = mapped_column(ForeignKey("recipes.id"), nullable=True)
     start_utc: Mapped[str | None] = mapped_column(String, nullable=True)
     duration_s: Mapped[float] = mapped_column(Float, default=3600.0)
-    duration_from_recipe: Mapped[bool] = mapped_column(Boolean, default=True)
-    repeats: Mapped[int | None] = mapped_column(Integer, nullable=True)   # override of the pointing's / preset's repeats
+    duration_from_recipe: Mapped[bool] = mapped_column(Boolean, default=True)   # True: no length chosen yet (suggested one is shown)
+    repeats: Mapped[int | None] = mapped_column(Integer, nullable=True)   # unused since 0.12 (pointings carry the repeats)
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String, default="planned")  # planned|active|done|skipped|aborted
     actual_start_utc: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -231,6 +234,7 @@ class ObservationBlock(Revisioned, Base):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     schedule = relationship("ScheduleVersion", back_populates="blocks")
     night = relationship("Night")
+    target = relationship("Target")
     pointing = relationship("Pointing")
     configuration = relationship("Configuration")
     recipe = relationship("ExposureRecipe")

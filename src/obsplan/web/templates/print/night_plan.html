@@ -14,6 +14,8 @@
   .chk { width: 14px; height: 14px; border: 1.3px solid #333; display: inline-block; border-radius: 3px; }
   .kind { color: #666; font-size: 9pt; }
   .done td { color: #888; text-decoration: line-through; }
+  .switch td { color: #555; font-size: 9pt; font-style: italic; border-bottom: 1px dashed #bbb; padding: 2px 5px; }
+  .target { margin: 10px 0 14px; break-inside: avoid; } .thead { margin-bottom: 3px; }
   .lines div { border-bottom: 1px solid #bbb; height: 22px; }
   .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .charts figure { margin: 0; break-inside: avoid; } .charts img { width: 100%; border: 1px solid #ccc; }
@@ -36,22 +38,51 @@
 
 <h2>Plan ({{ d.tz_label }} and UT)</h2>
 <table>
-  <thead><tr><th></th><th>#</th><th>{{ d.site.short }}</th><th>UT</th><th>LST</th><th>Target</th><th>RA</th><th>Dec</th><th>PA</th><th>Setup</th><th>Exposures</th><th>Min</th><th>Airmass</th><th>Notes</th></tr></thead>
+  <thead><tr><th></th><th>#</th><th>{{ d.site.short }}</th><th>UT</th><th>LST</th><th>Target</th><th>RA</th><th>Dec</th><th>Setup</th><th>Pointings</th><th title="length of the window / what the pointings need with overheads">Window</th><th>Airmass</th><th>Notes</th></tr></thead>
   <tbody>
   {% for r in d.rows %}
+    {% for sw in r.switches %}<tr class="switch"><td></td><td></td><td colspan="11">Setup change: {{ sw }}</td></tr>{% endfor %}
     <tr class="{{ 'done' if r.status == 'done' else '' }}">
       <td><span class="chk"></span></td><td>{{ r.n }}</td>
       <td class="mono">{{ r.start_local }}–{{ r.end_local }}</td><td class="mono">{{ r.start_ut }}</td><td class="mono">{{ r.lst }}</td>
       <td><b>{{ r.label }}</b>{% if r.kind != 'science' %} <span class="kind">{{ r.kind }}</span>{% endif %}</td>
       <td class="mono">{{ r.ra }}</td><td class="mono">{{ r.dec }}</td>
-      <td class="mono">{% if r.pa is not none %}{{ "%.1f"|format(r.pa) }}°{% if r.rotdest is not none and (r.rotdest - r.pa)|abs > 0.05 %} (rot {{ "%.1f"|format(r.rotdest) }}){% endif %}{% endif %}</td>
-      <td style="white-space:nowrap">{{ r.config }}</td><td style="white-space:nowrap">{{ r.exposures }}{% for s in r.steps %}<br><span class="small">{{ s }}</span>{% endfor %}</td><td>{{ r.minutes }}</td><td class="mono">{{ r.airmass }}</td><td>{{ r.notes }}</td>
+      <td>{{ r.config }}</td><td>{{ r.n_pointings if r.n_pointings is not none else '' }}</td>
+      <td style="white-space:nowrap">{{ r.minutes }} min{% if r.needed_min %} <span class="kind">(needs {{ r.needed_min }})</span>{% endif %}</td>
+      <td class="mono">{{ r.airmass }}</td><td>{{ r.notes }}{% for w in r.warnings %}<div class="kind">! {{ w }}</div>{% endfor %}</td>
     </tr>
   {% else %}
-    <tr><td colspan="14">Nothing is scheduled on this night yet.</td></tr>
+    <tr><td colspan="13">Nothing is scheduled on this night yet.</td></tr>
   {% endfor %}
   </tbody>
 </table>
+<div class="kind" style="margin-top:4px">Times are the windows you planned, to the minute. "Needs" is what the target's pointings would take with their planned exposures and overheads; it is an estimate, shown for comparison.</div>
+
+{% if d.targets %}
+<h2>Targets</h2>
+{% for t in d.targets %}
+<div class="target">
+  <div class="thead"><b>{{ t.name }}</b> <span class="mono">{{ t.ra }} {{ t.dec }}</span>
+    · {{ t.windows|join(', ') }} ({{ t.window_min }} min{% if t.needed_min %}; pointings need about {{ t.needed_min }} min{% endif %}){% if t.short %} <b>· window is short</b>{% endif %}
+    {% if t.setup_changes %}· setup changes within the target: {{ t.setup_changes|join('; ') }}{% endif %}</div>
+  {% if t.notes %}<div class="kind" style="white-space:pre-wrap">{{ t.notes }}</div>{% endif %}
+  {% if t.pointings %}
+  <table>
+    <thead><tr><th></th><th>Pointing</th><th>RA</th><th>Dec</th><th>PA</th><th>Setup</th><th>Planned exposures</th><th>Min</th><th>Notes</th></tr></thead>
+    <tbody>{% for q in t.pointings %}
+      <tr><td><span class="chk"></span></td><td><b>{{ q.name }}</b>{% if q.role != 'science' %} <span class="kind">{{ q.role }}</span>{% endif %}</td>
+        <td class="mono">{{ q.ra_s }}</td><td class="mono">{{ q.dec_s }}</td>
+        <td class="mono">{% if q.pa is not none %}{{ "%.1f"|format(q.pa) }}°{% if q.rotdest is not none and (q.rotdest - q.pa)|abs > 0.05 %} (rot {{ "%.1f"|format(q.rotdest) }}){% endif %}{% endif %}</td>
+        <td>{{ q.configuration_name or '' }}</td>
+        <td>{% if q.recipe_name %}{{ q.recipe_name }}{% if q.exposure_summary %}: {{ q.exposure_summary }}{% endif %}{% endif %}{% for s in q.steps %}<br><span class="kind">{{ s }}</span>{% endfor %}</td>
+        <td>{{ q.minutes if q.minutes is not none else '' }}</td>
+        <td>{{ q.notes }}{% if q.recipe_notes %}<div class="kind" style="white-space:pre-wrap">{{ q.recipe_notes }}</div>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<div class="kind">No pointings yet.</div>{% endif %}
+</div>
+{% endfor %}
+{% endif %}
 
 <div class="two">
   <div>

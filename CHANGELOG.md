@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.12.0
+
+- **The schedule is made of windows, one per target.** You choose which part of a night you want to be on which target; the app no longer schedules every pointing or works out block lengths from exposure times. Drag a window to move it and drag either edge to lengthen or shorten it (5 min steps; Shift for 1 min), or type its start, end or length. Times are kept to the minute.
+- **All targets → Staged → on a night.** The Schedule page lists every science target with what its pointings need and when it is up. Stage the ones you are considering, then drag a staged target onto the timeline or use "+ night". Each target shows where it is scheduled; "+ window" gives it another window, for example on a second night.
+- **Exposures are a reminder, not a schedule.** Setups and exposure presets stay on the pointings. They are listed in the window's panel, on Tonight and in the printed plan, and "Fill from plan" still writes them into the observing log, but they never change a window. If a target's windows add up to clearly less than its pointings would take with overheads, the window gets a warning; "Fit window" sets it to that estimate.
+- **Setup changes are listed** between blocks, and between the pointings of one target, with the time to allow for each. They are shown in the order of the night, as ticks on the timeline and in the printed plan, and are no longer warnings.
+- **The printed night plan summarizes each target**: its window, then every pointing with coordinates, angle, setup, planned exposures (step by step for such presets) and notes.
+- **Export DS9 regions** on a target's page saves its pointings as a region file (fk5 polygons, sky pointings dashed yellow). "Import DS9 regions" reads the same file back.
+- **Targets: delete selected.** Tick targets and delete them with their pointings in one go; the confirmation names any that are on the schedule.
+- Existing plans are converted when a database is opened, after the usual backup in `backups/upgrades`: neighbouring blocks of one target become one window from the first start to the last end, and pointings that were only waiting become one staged target. Run archives from older versions are converted when imported. Each window then covers all of its target's pointings, so a target of which only some pointings were scheduled may now show a short-window warning.
+- Deleting a pointing no longer touches the schedule (the window belongs to the target). Tonight's "Copy starlist lines" copies a line for each pointing of the target; each pointing also has its own button.
+- The flux-standard dialog lets you choose the setup the standard is for.
+
 ## 0.11.1
 
 - **Large FITS images.** There is no size limit any more. **+ FITS** can link a file where it is (paste its path; nothing is copied) or copy one into your data folder. Only the part of the image in view is read, so a file of several GB opens as fast as a small one. Cubes show the median of a sample of planes.

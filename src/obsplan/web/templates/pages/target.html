@@ -88,11 +88,13 @@
           <button class="sm" :class="!fieldsOf().length && 'primary'" @click="addPointing('science')" x-text="fieldsOf().length ? '+ Pointing' : '+ Pointing at target'"></button>
           <button class="sm" @click="addPointing('sky')" title="A sky pointing 60″ east; linked to the selected science pointing">+ Sky</button>
           <span class="grow"></span>
-          <button class="sm" @click="queueT()" x-show="sciFields().length" title="Put this target's pointings on the schedule's To schedule list">Add to schedule</button></div>
+          <button class="sm" @click="queueT()" x-show="sciFields().length" title="Stage this target (all of its pointings) on the Schedule page, ready to put on a night">Stage for scheduling</button></div>
         <div class="row small" style="margin-top:8px">
           <a :href="`/api/targets/${selT.id}/chart.png?survey=${surveyKey()}`" target="_blank" title="Finding chart with every pointing of this target">Finding chart ↗</a>
-          <a :href="legacyLink()" target="_blank" rel="noopener" title="This field in the Legacy Survey viewer, with the pointing centers marked">Legacy viewer ↗</a>
-          <a href="#" @click.prevent="openReg()" title="Add pointings from a DS9 region file">Import DS9 regions…</a></div>
+          <a :href="legacyLink()" target="_blank" rel="noopener" title="This field in the Legacy Survey viewer, with the pointing centers marked">Legacy viewer ↗</a></div>
+        <div class="row small" style="margin-top:6px"><span class="muted">DS9 regions</span>
+          <button class="sm" @click="openReg()" title="Add pointings from a DS9 region file">Import…</button>
+          <button class="sm" @click="exportReg()" :disabled="!fieldsOf().length" title="Save this target's pointings as a DS9 region file (fk5 polygons; sky pointings dashed yellow) to check them in DS9. Import reads the same file back.">Export</button></div>
       </section>
 
       <section class="part">
@@ -299,14 +301,14 @@
           </section></template>
 
           <section class="part">
-            <div class="part-h"><h3>Schedule</h3></div>
+            <div class="part-h"><h3>Schedule</h3><span class="faint small">of the target</span></div>
             <template x-for="x in schedOf(selP).placed" :key="x.block_id"><div class="small" style="padding:2px 0">
               <a x-show="x.active" :href="`/runs/${OP.runId}/schedule?night=${x.night_id}&block=${x.block_id}`" x-text="schedText(x) + ' →'"></a>
               <span x-show="!x.active" class="muted" x-text="schedText(x) + ` · in plan “${x.schedule_name}”`"></span></div></template>
-            <div class="small muted" x-show="!schedOf(selP).placed.length" x-text="schedOf(selP).queued ? 'Not on a night yet.' : 'Not scheduled.'"></div>
+            <div class="small muted" x-show="!schedOf(selP).placed.length" x-text="schedOf(selP).queued ? 'Staged, not on a night yet.' : 'Not scheduled.'"></div>
             <div class="row small" style="margin-top:4px">
-              <a x-show="schedOf(selP).queued" :href="`/runs/${OP.runId}/schedule`">Waiting in “To schedule” →</a>
-              <button class="sm" x-show="selP.role==='science' && !schedOf(selP).queued && !schedOf(selP).placed.some(x => x.active)" @click="queueT(selP)">Add to schedule</button></div>
+              <a x-show="schedOf(selP).queued" :href="`/runs/${OP.runId}/schedule`">Staged on the Schedule page →</a>
+              <button class="sm" x-show="selP.role==='science' && !schedOf(selP).queued && !schedOf(selP).placed.some(x => x.active)" @click="queueT()">Stage for scheduling</button></div>
           </section>
 
           <section class="part">

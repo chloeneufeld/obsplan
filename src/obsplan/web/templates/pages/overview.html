@@ -39,7 +39,7 @@
           <div :style="`width:${pct(t.science_h)}%;background:${OP.css('--sci')}`"></div>
           <div :style="`width:${pct((t.overheads_h||0)+(t.calibrations_h||0)+(t.buffer_h||0))}%;background:${OP.css('--ovh')}`"></div>
         </div>
-        <div class="small faint" style="margin-top:6px" x-show="b.unscheduled_blocks" x-text="`${b.unscheduled_blocks} block(s) (${h(b.unscheduled_h)}) still to schedule`"></div>
+        <div class="small faint" style="margin-top:6px" x-show="b.unscheduled_blocks" x-text="`${b.unscheduled_blocks} staged target${b.unscheduled_blocks === 1 ? '' : 's'} not on a night yet`"></div>
       </div>
 
       <div class="card">
@@ -115,7 +115,7 @@ function overviewPage() {
     xpos(n, iso) { const a = Date.parse(n.window.start_utc), z = Date.parse(n.window.end_utc); return 1000 * (Date.parse(iso) - a) / (z - a); },
     async save() { const r = await OP.patch(`/api/runs/${OP.runId}`, { name: this.run.name, semester: this.run.semester, proposal_id: this.run.proposal_id, pi: this.run.pi, observers: this.run.observers, notes: this.run.notes, revision: this.run.revision }); this.run.revision = r.revision; },
     async addNight() { if (!this.newNight.date) return OP.toast("Pick a date (local evening date)", "error"); await OP.post(`/api/runs/${OP.runId}/nights`, this.newNight); this.newNight.date = ""; location.reload(); },
-    async delNight(id) { if (await OP.confirm("Remove this night? Its blocks go back to the list of things to schedule.", { ok: "Remove", danger: true })) { await OP.del(`/api/nights/${id}`); location.reload(); } },
+    async delNight(id) { if (await OP.confirm("Remove this night? Its blocks go back to the Staged list on the Schedule page.", { ok: "Remove", danger: true })) { await OP.del(`/api/nights/${id}`); location.reload(); } },
   };
 }
 </script>

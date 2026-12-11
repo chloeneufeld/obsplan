@@ -8,7 +8,7 @@ FastAPI app (web/app.py): thin adapters, error envelope {code, message, details}
 Project service (project/service.py): the single place where state changes
    ├── astronomy/    pure functions (coords, footprints, visibility, lines)
    ├── instruments/  KCWI adapter (geometry, validation, coverage, timing, calibrations, standards)
-   ├── scheduler/    validate_blocks (hard constraints)
+   ├── scheduler/    validate_blocks (hard constraints, short-window warning, setup changes)
    ├── surveys/      Legacy cutouts + cache;  resolvers/ NED;  catalog/ import
    └── exporters/    starlist, charts, regions
 SQLite (project/models.py)            File cache (~/.obsplan/cache)
@@ -25,8 +25,16 @@ SQLite (project/models.py)            File cache (~/.obsplan/cache)
 
 * Every editable row has a `revision`. Writes that carry a stale revision fail, which keeps two browser tabs from silently overwriting each other.
 * Configurations are immutable rows. Editing creates a new revision (`parent_id`), and pointings plus unlocked, planned blocks move to it. Locked or executed blocks keep the revision they used.
-* Derived values are recomputed from current state on every request, never cached: block durations (from recipe and configuration), validation, Overview reminders and budgets. A change to coordinates, PA, configuration or recipe is therefore reflected everywhere at once.
-* Packing a night never moves locked blocks. Unscheduled blocks stay in the "To schedule" list, and invalid placements are shown, not corrected.
+* Derived values are recomputed from current state on every request, never cached: what a target's pointings need (from their presets and configurations), validation, Overview reminders and budgets. A change to coordinates, PA, configuration or preset is therefore reflected everywhere at once.
+* Packing a night ("Close gaps") never moves locked blocks. Staged blocks stay in the "Staged" list, and invalid placements are shown, not corrected.
+
+## The schedule
+
+* A science block is a **window of one night for one target** (`blocks.target_id`): a start and a length chosen by the observer, kept to the minute. It covers all of the target's pointings; nothing is scheduled per pointing. A block without a night is *staged*. A target can have several windows.
+* Exposure presets and configurations stay on the pointings. `Project._target_plan` gathers them per target: the pointings in order, the time they would take with overheads (`needed_s`) and the sequence of setups. That is a reminder (window panel, Tonight, printed plan, observing-log rows) and the basis of one warning: a target whose windows over the whole plan add up to less than 90% of `needed_s`. It never sets or changes a window, except as the suggested length of a staged window until it is first put on a night.
+* Setup changes are reported by `validate_blocks` as `switches` (between blocks, and between the pointings of one target), with the estimated time to allow. They are information, not issues.
+* Standards, calibrations and buffers are blocks without a target.
+* Databases written before 0.12 scheduled single pointings (`blocks.pointing_id`). `Project._convert_pointing_blocks` merges those into target windows whenever a database is opened or an archive imported; it does nothing once none are left.
 
 ## Adding an instrument
 

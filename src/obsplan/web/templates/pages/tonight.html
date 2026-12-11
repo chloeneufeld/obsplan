@@ -43,21 +43,25 @@
           <div class="tn-detail" x-show="open===b.id">
             <table class="t small">
               <tr x-show="b.ra!=null"><td>RA, Dec</td><td class="mono" x-text="`${OP.fmtRA(b.ra, 2)}  ${OP.fmtDec(b.dec, 1)}`"></td></tr>
-              <tr x-show="b.pa!=null"><td>PA (rotdest)</td><td class="mono" x-text="`${OP.fmtNum(b.pa,1)}°` + (b.rotdest!=null && Math.abs(b.rotdest-b.pa)>0.05 ? ` (rotdest ${OP.fmtNum(b.rotdest,1)}°)` : '')"></td></tr>
               <tr x-show="b.configuration_name"><td>Setup</td><td x-text="b.configuration_name"></td></tr>
-              <tr x-show="b.exposure_summary || b.recipe_name"><td>Exposures</td><td x-text="b.estimate && b.estimate.steps ? `${b.recipe_name}: ${b.exposure_summary}` : (b.exposure_summary || b.recipe_name)"></td></tr>
-              <tr><td>Planned</td><td x-text="`${OP.t(b.start_utc)}–${OP.t(b.end_utc)}` + (OP.timeState().mode!=='utc' ? `  ·  ${OP.t(b.start_utc,{zone:'UTC'})}–${OP.t(b.end_utc,{zone:'UTC'})} UT` : '')"></td></tr>
-              <tr x-show="b.recipe_notes"><td>Preset notes</td><td x-text="b.recipe_notes" style="white-space:pre-wrap"></td></tr>
-              <tr x-show="b.notes"><td>Notes</td><td x-text="b.notes"></td></tr>
+              <tr><td>Window</td><td x-text="`${OP.t(b.start_utc)}–${OP.t(b.end_utc)}` + (OP.timeState().mode!=='utc' ? `  ·  ${OP.t(b.start_utc,{zone:'UTC'})}–${OP.t(b.end_utc,{zone:'UTC'})} UT` : '') + (b.needed_s ? `  ·  pointings need about ${OP.fmtDur(b.needed_s)}` : '')"></td></tr>
+              <tr x-show="b.notes"><td>Notes</td><td x-text="b.notes" style="white-space:pre-wrap"></td></tr>
             </table>
-            <template x-if="b.estimate && b.estimate.steps"><table class="t steps ro" style="margin-top:6px">
-              <thead><tr><th>Step</th><th>Blue</th><th>Red</th><th class="num">min</th></tr></thead>
-              <template x-for="(s,i) in b.estimate.steps" :key="i"><tr :class="s.kind"><td><span x-text="`${i+1}. ${s.label}`"></span><span class="faint" x-show="s.dither" x-text="'  ·  dither ' + s.dither + (s.dither_sky ? ' = ' + s.dither_sky : '')"></span></td><td x-text="s.blue || '—'"></td><td x-text="s.red || '—'"></td><td class="num" x-text="(s.s/60).toFixed(1)"></td></tr></template>
-            </table></template>
+            <template x-for="q in (b.pointings || [])" :key="q.id"><div class="tn-point">
+              <div class="row small"><b x-text="q.name"></b><span class="faint" x-show="q.role!=='science'" x-text="q.role"></span>
+                <span class="mono" x-text="`${OP.fmtRA(q.ra, 2)}  ${OP.fmtDec(q.dec, 1)}  PA ${OP.fmtNum(q.pa,1)}°` + (q.rotdest!=null && Math.abs(q.rotdest-q.pa)>0.05 ? ` (rotdest ${OP.fmtNum(q.rotdest,1)}°)` : '')"></span>
+                <span class="grow"></span><button class="sm ghost" @click="copyPointing(q)">Copy starlist line</button></div>
+              <div class="small muted" x-show="q.role==='science'" x-text="[q.configuration_name, q.recipe_name ? q.recipe_name + (q.exposure_summary ? ': ' + q.exposure_summary : '') : 'no exposure preset', q.total_s ? 'about ' + OP.fmtDur(q.total_s) : ''].filter(Boolean).join('  ·  ')"></div>
+              <div class="small faint" x-show="q.recipe_notes" x-text="q.recipe_notes" style="white-space:pre-wrap"></div>
+              <template x-if="q.steps && q.steps.length"><table class="t steps ro" style="margin-top:4px">
+                <thead><tr><th>Step</th><th>Blue</th><th>Red</th><th class="num">min</th></tr></thead>
+                <template x-for="(s,i) in q.steps" :key="i"><tr :class="s.kind"><td><span x-text="`${i+1}. ${s.label}`"></span><span class="faint" x-show="s.dither" x-text="'  ·  dither ' + s.dither + (s.dither_sky ? ' = ' + s.dither_sky : '')"></span></td><td x-text="s.blue || '—'"></td><td x-text="s.red || '—'"></td><td class="num" x-text="(s.s/60).toFixed(1)"></td></tr></template>
+              </table></template>
+            </div></template>
             <div class="row" style="margin-top:6px">
               <a class="btn sm" x-show="b.target_id" :href="`/api/targets/${b.target_id}/chart.png`" target="_blank">Finding chart</a>
               <a class="btn sm" x-show="b.ra!=null" :href="OP.legacyUrl(b.ra, b.dec, { marks: [[b.ra, b.dec]] })" target="_blank" rel="noopener">Open in Legacy ↗</a>
-              <button class="sm" x-show="b.ra!=null" @click="copyLine(b)">Copy starlist line</button>
+              <button class="sm" x-show="b.ra!=null && (b.kind==='standard' || (b.pointings || []).length)" @click="copyLine(b)" x-text="b.target_id ? 'Copy starlist lines' : 'Copy starlist line'"></button>
               <button class="sm" x-show="b.kind==='standard' && b.standard_name" @click="stdLook(b)" title="The reference spectrum with this setup's bands">Reference spectrum</button>
               <button class="sm" x-show="b.status==='planned'" @click="abort(b)">Couldn't observe</button>
               <span class="grow"></span>
@@ -68,7 +72,7 @@
       </template>
       <div class="empty" x-show="!st.blocks.length">Nothing is planned for this night. <a :href="`/runs/${OP.runId}/schedule?night=${nightId}`">Open the plan</a>.</div>
       <hr class="sep">
-      <div class="muted small" x-text="`${nDone()} of ${st.blocks.length} observations completed`"></div>
+      <div class="muted small" x-text="`${nDone()} of ${st.blocks.length} blocks completed`"></div>
     </div>
 
     <div>
@@ -77,14 +81,15 @@
           <h3>Up next</h3>
           <div class="big" x-text="upNext().label"></div>
           <div class="muted small" x-text="`${OP.t(upNext().start_utc)} · ${OP.fmtDur(upNext().duration_s)}` + (upNext().configuration_name ? ' · ' + upNext().configuration_name : '')"></div>
-          <div class="mono small" style="margin-top:6px" x-show="upNext().ra!=null" x-text="`${OP.fmtRA(upNext().ra, 2)}  ${OP.fmtDec(upNext().dec, 1)}` + (upNext().pa != null ? `  PA ${OP.fmtNum(upNext().pa,1)}°` : '')"></div>
+          <div class="mono small" style="margin-top:6px" x-show="upNext().ra!=null" x-text="`${OP.fmtRA(upNext().ra, 2)}  ${OP.fmtDec(upNext().dec, 1)}`"></div>
+          <div class="small muted" x-show="upNext().target_id" x-text="(upNext().pointings || []).filter(q => q.role==='science').map(q => q.name).join(', ')"></div>
           <template x-if="cur()"><div style="margin-top:8px">
             <div class="small" x-text="`Airmass now ${OP.fmtNum(cur().airmass_now, 2)} (${OP.fmtNum(cur().alt_now, 0)}° up)` + (cur().airmass_end ? `, ${OP.fmtNum(cur().airmass_end, 2)} at the end if started now` : '')"></div>
             <template x-for="(m,i) in cur().issues_if_now" :key="i"><div class="msg small warning"><span class="ic">!</span><span x-text="'If started now: ' + OP.msg(m.message)"></span></div></template>
           </div></template>
           <div class="msg warning small" x-show="late() > 10"><span class="ic">!</span><span x-text="`${Math.round(late())} min behind the plan`"></span></div>
           <div class="row" style="margin-top:10px">
-            <button class="sm" x-show="upNext().ra!=null" @click="copyLine(upNext())">Copy starlist line</button>
+            <button class="sm" x-show="upNext().ra!=null && (upNext().kind==='standard' || (upNext().pointings || []).length)" @click="copyLine(upNext())" x-text="upNext().target_id ? 'Copy starlist lines' : 'Copy starlist line'"></button>
             <a class="btn sm" x-show="upNext().target_id" :href="`/api/targets/${upNext().target_id}/chart.png`" target="_blank">Finding chart</a></div>
         </div></template>
       </div>
@@ -144,7 +149,11 @@ function tonight() {
     },
     async copyLine(b) {
       const r = await OP.get(`/api/blocks/${b.id}/starlist_line`);
-      await OP.copy(r.line, `Starlist line for ${b.label} copied`);
+      await OP.copy(r.line, `Starlist ${b.target_id ? "lines" : "line"} for ${b.label} copied`);
+    },
+    async copyPointing(q) {
+      const r = await OP.get(`/api/pointings/${q.id}/starlist`);
+      await OP.copy(r.lines.join("\n"), `Starlist line for ${q.name} copied`);
     },
     async saveNotes() {
       const r = await OP.patch(`/api/nights/${this.nightId}`, { notes: this.notes, revision: this.night.revision });

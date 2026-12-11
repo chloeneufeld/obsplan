@@ -18,17 +18,18 @@
   <div class="empty card" x-show="!run.nights.length">No observing nights yet. <a href="/runs/{{ run.id }}/overview">Add them on the Overview</a>.</div>
 
   <template x-if="tab!=='multi' && val">
-  <div class="cols" style="grid-template-columns: 1fr 330px; align-items:start">
+  <div class="cols" style="grid-template-columns: minmax(0, 1fr) 370px; align-items:start">
     <div>
       <div class="card">
         <div class="row"><h2 style="margin:0" x-text="`Night ${nightIdx()+1} timeline`"></h2><span class="grow"></span>
           <span class="muted" x-text="`${OP.t(val.window.start_utc)}–${OP.t(val.window.end_utc)} ${OP.tzLabel(val.window.start_utc)} · night of ${val.window.night.date}`"></span></div>
         <div class="timeline" x-ref="tl" :style="`margin-top:8px; margin-left:${GUT_L}px; margin-right:${GUT_R}px`">
           <svg :view-box.camel="`0 0 ${W} ${H}`" :style="`aspect-ratio:${W}/${H}`" x-ref="svg" @mousedown="dragStartFromEvent($event)" @mousemove="dragMove($event)" @mouseup="dragEnd()" @mouseleave="dragEnd()" x-html="svg()"></svg>
+          <div class="dropzone" x-show="dragStage" @dragover="stageDragOver($event)" @dragleave="dropX = null" @drop="stageDrop($event)"></div>
         </div>
         <div class="row small" style="margin-top:4px"><span class="muted">Bars under the timeline: <b>solid</b> = within your airmass limit (≤ <span x-text="maxAm"></span>), <b>outlined</b> = the telescope can still reach it (above the pointing limit) at higher airmass</span>
           <span class="grow"></span>
-          <span class="faint">Shift-drag snaps to 5 min · arrow keys move the selected block 1 min (Shift: 10)</span></div>
+          <span class="faint">Drag a block to move it, an edge to lengthen or shorten it (5 min steps; Shift: 1 min) · ← → move the selected block, Alt ← → change its length</span></div>
         <div class="row" style="margin-top:12px; align-items:center">
           <h3 style="margin:0">Visibility</h3>
           <span class="seg"><button :class="plotMode==='airmass' && 'on'" @click="setPlot('airmass')">Airmass</button><button :class="plotMode==='altitude' && 'on'" @click="setPlot('altitude')">Altitude</button><button :class="plotMode==='sky' && 'on'" @click="setPlot('sky')">Sky</button><button :class="plotMode==='off' && 'on'" @click="setPlot('off')">Hide</button></span>
@@ -47,11 +48,11 @@
           <div class="cursorbar"><input id="scursor" class="cursor-range" type="range" :min="cursorRange()[0]" :max="cursorRange()[1]" :value="cursor" @input="cursor = +$event.target.value; moveCursor()"
             :style="plotMode==='sky' ? 'margin-left:0;width:100%' : ''"></div>
           <div class="row small" style="margin-top:2px"><span class="muted">Time cursor</span><span class="grow"></span><b class="mono" x-text="cursorLabel()"></b></div>
-          <div class="faint small" style="margin-top:2px">Targets on this night<span x-show="selB && !selB.night_id"> + the selected queue item</span>; the selected block's target is drawn thick.
+          <div class="faint small" style="margin-top:2px">Targets on this night<span x-show="selB && !selB.night_id"> + the selected staged target</span>; the selected block's target is drawn thick.
             <span x-show="showLimits && vis && vis.limits" x-text="vis && vis.limits ? `Keck II pointing limits: ${vis.limits.text}.` : ''"></span></div>
         </div>
         <div class="row" style="margin-top:10px">
-          <button class="sm" @click="pack()" title="close the gaps: blocks back-to-back from the start of the night, in this order">Pack in order</button>
+          <button class="sm" @click="pack()" title="blocks back-to-back from the start of the night, in this order, keeping their lengths">Close gaps</button>
           <button class="sm" @click="addStdOpen()">+ Standard star</button>
           <button class="sm" @click="addSimple('calibration')">+ Calibration</button>
           <button class="sm" @click="addSimple('buffer')">+ Buffer</button>
@@ -62,21 +63,24 @@
       </div>
 
       <div class="card">
-        <div class="row"><h3 style="margin:0">Order of the night</h3><span class="faint small">drag, or select and use ↑ ↓</span><span class="grow"></span>
+        <div class="row"><h3 style="margin:0">Order of the night</h3><span class="faint small">drag to reorder, or select and use ↑ ↓</span><span class="grow"></span>
           <button class="sm" @click="moveSel(-1)" :disabled="!selB" title="earlier">↑</button><button class="sm" @click="moveSel(1)" :disabled="!selB" title="later">↓</button></div>
         <template x-for="(b,i) in placed()" :key="b.id">
           <div>
+            <template x-for="sw in switchesBefore(b)"><div class="swrow small" title="estimated time to change the instrument setup; not added to any window"><span class="ic">⇄</span><span x-text="'Setup change: ' + swText(sw)"></span></div></template>
             <div class="qitem" :class="selB && selB.id===b.id && 'sel'" @click="select(b)" draggable="true" @dragstart="dragIdx=i" @dragover.prevent @drop="dropAt(i)">
               <span class="faint">⠿</span><span class="dot" :style="`background:${blkColor(b)}`"></span>
-              <span class="grow"><b x-text="b.label"></b> <span class="muted small" x-text="b.kind!=='science' ? b.kind : (b.configuration_name || '')"></span></span>
+              <span class="grow"><b x-text="b.label"></b> <span class="muted small" x-text="b.kind!=='science' ? b.kind : (b.configuration_name || '')"></span>
+                <div class="small" x-show="b.target_id" :class="isShort(b) ? 'warn' : 'faint'" x-text="needText(b.n_science, b.needed_s)"></div></span>
               <span class="mono small" x-text="`${lt(b.start_utc)}–${lt(b.end_utc)}`"></span><span class="small" x-text="OP.fmtDur(b.duration_s)" style="width:44px;text-align:right"></span>
               <span x-show="b.locked">🔒</span>
               <span x-show="issues(b).length" :class="hasErr(b) ? 'err' : 'warn'" x-text="hasErr(b) ? '✕' : '!'" :title="issues(b).map(x=>OP.msg(x.message)).join('\n')"></span>
             </div>
             <template x-for="m in issues(b)"><div class="msg small" :class="m.level" style="margin:-2px 0 6px 30px"><span class="ic" x-text="m.level==='error'?'✕':'!'"></span><span x-text="OP.msg(m.message)"></span></div></template>
+            <template x-for="sw in switchesIn(b)"><div class="swrow small" style="margin:-2px 0 6px 30px"><span class="ic">⇄</span><span x-text="'Setup change between its pointings: ' + swText(sw)"></span></div></template>
           </div>
         </template>
-        <div class="empty" x-show="!placed().length">Nothing on this night yet. Add from “To schedule” on the right.</div>
+        <div class="empty" x-show="!placed().length">Nothing on this night yet. Stage targets on the right, then put them on the night.</div>
         <template x-for="b in unplaced()"><div class="qitem" @click="select(b)"><span class="warn">◌</span><span class="grow" x-text="b.label + ' (on this night, not placed)'"></span><button class="sm" @click.stop="append(b)">Place at end</button></div></template>
         <template x-for="m in val.night"><div class="msg" :class="m.level"><span class="ic" x-text="m.level==='error'?'✕':'!'"></span><span x-text="OP.msg(m.message)"></span></div></template>
         <div class="small muted" x-show="val.gaps.length" x-text="'Gaps: ' + val.gaps.map(g=>`${OP.t(g.start_utc)}–${OP.t(g.end_utc)} (${g.minutes} min)`).join(', ')"></div>
@@ -90,43 +94,86 @@
     <div>
       <div class="card" x-show="selB">
         <template x-if="selB"><div>
-          <div class="row"><span class="dot" :style="`background:${blkColor(selB)}`"></span><h2 style="margin:0" x-text="selB.label"></h2><span class="grow"></span><span class="pill" x-text="selB.kind"></span>
+          <div class="row"><span class="dot" :style="`background:${blkColor(selB)}`"></span><h2 style="margin:0" x-text="selB.label"></h2><span class="grow"></span>
+            <span class="pill" x-text="selB.night_id ? (selB.kind==='science' ? `Night ${nightNo(selB.night_id)}` : selB.kind) : 'staged'"></span>
             <button class="sm ghost close-x" @click="deselect()" title="close (Esc)" aria-label="close">✕</button></div>
-          <div class="small muted" style="margin:4px 0" x-text="selB.start_utc ? `${OP.t(selB.start_utc)}–${OP.t(selB.end_utc)} ${OP.tzLabel(selB.start_utc)}` + (OP.timeState().mode!=='utc' ? ` · ${OP.t(selB.start_utc,{zone:'UTC'})}–${OP.t(selB.end_utc,{zone:'UTC'})} UT` : '') : 'not placed'"></div>
-          <div class="grid2">
-            <label class="f">Label<input x-model="selB.label" @change="patch({label: selB.label})"></label>
-            <label class="f">Configuration<select x-model.number="selB.configuration_id" @change="patch({configuration_id: selB.configuration_id || null})"><option :value="0">(pointing / default)</option>
-              <template x-for="c in configs"><option :value="c.id" x-text="c.name" :selected="c.id===selB.configuration_id"></option></template></select></label>
-            <label class="f">Exposure preset<select x-model.number="selB.recipe_id" @change="patch({recipe_id: selB.recipe_id || null, duration_from_recipe: true})"><option :value="0" x-text="selB.pointing_id ? 'same as pointing' : 'run default'"></option>
-              <template x-for="r in recipes"><option :value="r.id" x-text="r.name" :selected="r.id===selB.recipe_id"></option></template></select></label>
-            <label class="f">Blocks<input type="number" min="1" :value="selB.repeats ?? ''" :placeholder="selB.effective_repeats ? `${selB.effective_repeats} (${selB.repeats_source})` : ''"
-              @change="patch({repeats: $event.target.value === '' ? null : Math.max(1, +$event.target.value), duration_from_recipe: true})" title="how many times to repeat the preset's exposure block in this visit"></label>
-            <label class="f">Duration (min)<input type="number" step="5" :value="Math.round(selB.duration_s/60)" @change="resize(+$event.target.value*60)"></label>
-          </div>
-          <div class="small faint" x-show="selB.estimate" x-text="selB.estimate ? `${selB.exposure_summary || ''} · ${OP.fmtDur(selB.estimate.total_s)} elapsed · ${OP.fmtDur(Math.max(selB.estimate.integration.blue_s, selB.estimate.integration.red_s))} on source` + (selB.duration_from_recipe ? '' : ' · manual duration') : ''"></div>
-          <div class="row" style="margin-top:8px"><label class="inline"><input type="checkbox" x-model="selB.locked" @change="patch({locked: selB.locked})"> locked</label>
-            <button class="sm" x-show="!selB.duration_from_recipe && selB.estimate" @click="patch({duration_from_recipe: true})">Use preset duration</button></div>
+          <template x-if="selB.start_utc"><div>
+            <div class="grid3" style="margin-top:8px">
+              <label class="f"><span x-text="'Start (' + OP.tzLabel(selB.start_utc) + ')'"></span><input class="mono" :value="OP.t(selB.start_utc)" @change="setStart($event.target.value)" :disabled="selB.locked" inputmode="numeric" placeholder="HH:MM"></label>
+              <label class="f">End<input class="mono" :value="OP.t(selB.end_utc)" @change="setEnd($event.target.value)" :disabled="selB.locked" inputmode="numeric" placeholder="HH:MM"></label>
+              <label class="f">Length (min)<input type="number" step="5" min="5" :value="Math.round(selB.duration_s/60)" @change="setLength(+$event.target.value)" :disabled="selB.locked"></label>
+            </div>
+            <div class="small faint" x-show="OP.timeState().mode!=='utc'" x-text="`${OP.t(selB.start_utc,{zone:'UTC'})}–${OP.t(selB.end_utc,{zone:'UTC'})} UT`"></div>
+          </div></template>
+          <div class="small muted" style="margin-top:6px" x-show="!selB.start_utc" x-text="`Staged, not on a night yet · suggested length ${OP.fmtDur(selB.duration_s)}` + (upText(selB.target_id) ? ` · ${upText(selB.target_id)}` : '')"></div>
+          <label class="f" style="margin-top:8px" x-show="!selB.target_id && selB.kind!=='standard'">Label<input x-model="selB.label" @change="patch({label: selB.label})"></label>
+          <label class="f" style="margin-top:8px" x-show="selB.kind==='standard'">Setup<select @change="patch({configuration_id: +$event.target.value || null})">
+            <template x-for="c in configs"><option :value="c.id" x-text="c.name" :selected="c.id===selB.effective_configuration_id"></option></template></select></label>
+
+          <template x-if="selB.target_id"><div style="margin-top:10px">
+            <div class="row small"><b x-text="needText(selB.n_science, selB.needed_s)"></b><span class="grow"></span>
+              <button class="sm ghost" x-show="selB.start_utc && selB.needed_s && !selB.locked" @click="fitToNeed()" title="set the window to what the pointings need, rounded up to 5 min">Fit window</button></div>
+            <template x-for="m in issues(selB)"><div class="msg small" :class="m.level"><span class="ic" x-text="m.level==='error'?'✕':'!'"></span><span x-text="OP.msg(m.message)"></span></div></template>
+            <table class="t small ptable" x-show="selB.pointings.length" style="margin-top:4px">
+              <template x-for="q in selB.pointings" :key="q.id"><tr>
+                <td><a :href="`/runs/${OP.runId}/targets/${selB.target_id}?pointing=${q.id}`" x-text="q.name"></a><span class="faint" x-show="q.role!=='science'" x-text="' ' + q.role"></span>
+                  <div class="faint" x-text="q.configuration_name || ''"></div></td>
+                <td><span x-text="q.recipe_name || (q.role==='science' ? 'no exposure preset' : '')"></span><div class="faint" x-text="q.exposure_summary || ''"></div></td>
+                <td class="num" x-text="q.total_s ? OP.fmtDur(q.total_s) : ''"></td></tr></template>
+            </table>
+            <template x-for="sw in switchesIn(selB)"><div class="swrow small"><span class="ic">⇄</span><span x-text="'Setup change: ' + swText(sw)"></span></div></template>
+            <div class="faint small" style="margin-top:4px">Exposures are set on the target's pointings and are only listed here as a reminder; they never change the window.</div>
+          </div></template>
+
           <label class="f" style="margin-top:8px">Notes<textarea rows="2" x-model="selB.notes" @change="patch({notes: selB.notes})" style="font-family:var(--font)"></textarea></label>
-          <div class="row" style="margin-top:10px"><button class="sm" @click="toQueue(selB)">Back to queue</button><button class="sm danger" @click="removeBlock(selB)">Delete</button>
-            <a class="btn sm ghost" x-show="selB.target_id" :href="`/runs/${OP.runId}/targets/${selB.target_id}` + (selB.pointing_id ? `?pointing=${selB.pointing_id}` : '')">Target</a></div>
+          <div class="row" style="margin-top:8px"><label class="inline" x-show="selB.start_utc" title="a locked block cannot be moved or resized, and Close gaps leaves it where it is"><input type="checkbox" x-model="selB.locked" @change="patch({locked: selB.locked})"> locked</label><span class="grow"></span>
+            <a class="btn sm ghost" x-show="selB.target_id" :href="`/runs/${OP.runId}/targets/${selB.target_id}`">Open target</a></div>
+          <div class="row" style="margin-top:8px">
+            <button class="sm primary" x-show="!selB.night_id" @click="append(selB)" x-text="`Put on night ${nightIdx()+1}`" title="after the last block of this night; or drag it from the Staged list onto the timeline"></button>
+            <button class="sm" x-show="selB.night_id && selB.target_id" @click="toStaged(selB)" title="take it off the night; it keeps its length and waits in the Staged list">Back to staged</button>
+            <button class="sm danger" x-show="selB.night_id" @click="removeBlock(selB)">Remove</button>
+            <button class="sm" x-show="!selB.night_id" @click="unstage(selB)">Unstage</button></div>
         </div></template>
       </div>
 
       <div class="card">
-        <div class="row"><h3 style="margin:0">To schedule</h3><span class="faint small" x-text="queue.length"></span><span class="grow"></span>
-          <button class="sm" @click="queueAll()" title="add every pointing that isn't in the plan yet">Add all pointings</button></div>
-        <div class="row" style="margin:6px 0;gap:6px">
-          <input placeholder="filter" x-model="qf" style="flex:1;min-width:0">
-          <select x-model="qsort" title="sort"><option value="priority">priority</option><option value="sets">sets soonest</option><option value="name">name</option></select>
-        </div>
-        <label class="inline small" style="margin-bottom:6px"><input type="checkbox" x-model="qUpOnly"> only observable tonight</label>
-        <div class="scroll" style="max-height:480px">
-          <template x-for="b in queueList()" :key="b.id"><div class="qitem" :style="qWin(b) === null && b.target_id ? 'opacity:.5' : ''">
-            <span class="dot" :style="`background:${blkColor(b)}`"></span>
+        <div class="row"><h3 style="margin:0">Staged</h3><span class="faint small" x-text="staged.length"></span><span class="grow"></span>
+          <button class="sm ghost" x-show="staged.length > 1" @click="clearStaged()">Clear</button></div>
+        <div class="faint small" style="margin:2px 0 6px">Targets you are considering. Drag one onto the timeline, or use “+ night”.</div>
+        <div class="scroll" style="max-height:300px">
+          <template x-for="b in staged" :key="b.id"><div class="qitem" :class="selB && selB.id===b.id && 'sel'" draggable="true" @dragstart="stageDragStart($event, b)" @dragend="stageDragEnd()" @click="select(b)"
+              :style="'cursor:grab' + (upWin(b.target_id) === null ? ';opacity:.55' : '')">
+            <span class="faint">⠿</span><span class="dot" :style="`background:${blkColor(b)}`"></span>
             <span class="grow"><span x-text="b.label"></span> <span class="faint small" x-text="'P'+(b.priority||3)"></span>
-              <div class="small muted" x-text="qWinText(b)"></div></span>
-            <span class="small" x-text="OP.fmtDur(b.duration_s)"></span><button class="sm" @click="append(b)" title="add to the end of this night">+ night</button></div></template>
-          <div class="empty" x-show="!queue.length">Everything is scheduled.</div>
+              <div class="small muted" x-text="needText(b.n_science, b.needed_s)"></div><div class="small faint" x-text="upText(b.target_id)"></div></span>
+            <button class="sm" @click.stop="append(b)" title="put it after the last block of this night">+ night</button>
+            <button class="sm ghost" @click.stop="unstage(b)" title="take it off the staged list" aria-label="unstage">✕</button></div></template>
+          <div class="empty" x-show="!staged.length">Nothing staged. Pick targets below.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row"><h3 style="margin:0">All targets</h3><span class="faint small" x-text="targets.length"></span><span class="grow"></span>
+          <button class="sm" @click="stageAll()" x-show="nUnplanned()" :title="`stage the ${nUnplanned()} targets that are neither staged nor on a night`">Stage all</button></div>
+        <div class="row" style="margin:6px 0;gap:6px">
+          <input placeholder="filter" x-model="tf" style="flex:1;min-width:0">
+          <select x-model="tsort" title="sort"><option value="priority">priority</option><option value="sets">sets soonest</option><option value="name">name</option></select>
+        </div>
+        <div class="row small" style="margin-bottom:6px;gap:12px"><label class="inline"><input type="checkbox" x-model="tUpOnly"> observable tonight</label>
+          <label class="inline"><input type="checkbox" x-model="tHideDone" @change="OP.setPref('schedHidePlaced', tHideDone)"> not yet planned</label></div>
+        <div class="scroll" style="max-height:520px">
+          <template x-for="t in targetList()" :key="t.id"><div class="qitem" :style="upWin(t.id) === null ? 'opacity:.55' : ''">
+            <span class="dot" :style="`background:${OP.color(t.color, OP.css('--sci'))}`"></span>
+            <span class="grow"><a :href="`/runs/${OP.runId}/targets/${t.id}`" x-text="t.name" title="open the target"></a> <span class="faint small" x-text="'P'+(t.priority||3)"></span>
+              <div class="small muted" x-text="tNeed(t)"></div><div class="small faint" x-text="upText(t.id)"></div>
+              <div class="chips" x-show="tState(t).staged.length || tState(t).placed.length">
+                <template x-for="b in tState(t).placed" :key="b.id"><a href="#" class="pill ok" @click.prevent="tab = b.night_id; loadNight().then(() => select(all.find(x => x.id === b.id)))"
+                  x-text="`N${nightNo(b.night_id)} ${OP.t(b.start_utc)}–${OP.t(b.end_utc)}`" title="show this window"></a></template>
+                <template x-for="b in tState(t).staged" :key="b.id"><a href="#" class="pill info" @click.prevent="select(b)">staged</a></template></div></span>
+            <button class="sm" x-show="!tState(t).staged.length && !tState(t).placed.length" @click="stage(t)" title="add it to the Staged list">Stage</button>
+            <button class="sm ghost" x-show="!tState(t).staged.length && tState(t).placed.length" @click="stage(t, true)" title="stage another window for this target (for example on another night)">+ window</button></div></template>
+          <div class="empty" x-show="!targets.length">No science targets yet. <a href="/runs/{{ run.id }}/targets">Add them on the Targets page</a>.</div>
+          <div class="empty" x-show="targets.length && !targetList().length">No target matches.</div>
         </div>
       </div>
 
@@ -135,19 +182,23 @@
   </template>
 
   <div class="card" x-show="tab==='multi'">
-    <h2>Integration by target</h2>
-    <table class="t"><thead><tr><th>Target</th><th class="num" title="exposure time of all its pointings (exposures × blocks), from the target page">Planned</th><template x-for="n in run.nights"><th class="num" x-text="n.date"></th></template><th class="num">Scheduled</th><th>Completion</th></tr></thead>
-      <tbody><template x-for="r in multi"><tr><td x-text="r.name"></td><td class="num" x-text="r.planned ? OP.fmtDur(r.planned) : '—'"></td>
-        <template x-for="v in r.per"><td class="num" x-text="v ? OP.fmtDur(v) : ''"></td></template><td class="num" x-text="OP.fmtDur(r.total)"></td>
-        <td style="width:160px"><div class="progress" x-show="r.planned"><div :style="`width:${Math.min(100, 100*r.total/(r.planned||1))}%`"></div></div></td></tr></template></tbody></table>
-    <div class="small faint" style="margin-top:6px">Exposure time of the longer arm, without overheads: planned for all of a target's pointings, and placed on nights.</div>
+    <h2>Windows by target</h2>
+    <table class="t"><thead><tr><th>Target</th><th class="num">Pointings</th><th class="num" title="what its pointings would take with their planned exposures and overheads">Needs</th>
+        <template x-for="(n,i) in run.nights"><th class="num" x-text="`N${i+1} · ${n.date.slice(5)}`"></th></template><th class="num">Windows</th><th></th></tr></thead>
+      <tbody><template x-for="r in multi" :key="r.id"><tr><td><span class="dot" :style="`background:${OP.color(r.color, OP.css('--sci'))}`"></span> <a :href="`/runs/${OP.runId}/targets/${r.id}`" x-text="r.name"></a></td>
+        <td class="num" x-text="r.n || '—'"></td><td class="num" x-text="r.needed ? OP.fmtDur(r.needed) : '—'"></td>
+        <template x-for="v in r.per"><td class="num" x-text="v ? OP.fmtDur(v) : ''"></td></template>
+        <td class="num" :class="r.needed && r.total && r.total < 0.9 * r.needed && 'warn'" x-text="r.total ? OP.fmtDur(r.total) : 'staged'"></td>
+        <td style="width:160px"><div class="progress" x-show="r.needed && r.total"><div :style="`width:${Math.min(100, 100*r.total/(r.needed||1))}%`"></div></div></td></tr></template></tbody></table>
+    <div class="empty" x-show="!multi.length">Nothing is staged or on a night yet.</div>
+    <div class="small faint" style="margin-top:6px">The time you have set aside for each target on each night, against what its pointings would take with their planned exposures and overheads (an estimate).</div>
   </div>
 
   <div class="modal-bg" x-show="stdModal" @click.self="stdModal=false">
     <div class="modal" style="width:640px">
       <h2>Add a flux standard</h2>
       <div class="row" style="margin:4px 0 6px">
-        <span class="small muted">For <b x-text="stdCfgName"></b>. Observe it</span>
+        <span class="small muted">For</span><select @change="setStdCfg($event.target.value)"><template x-for="c in configs"><option :value="c.id" x-text="c.name" :selected="stdCfg && c.id===stdCfg.id"></option></template></select><span class="small muted">observe it</span>
         <span class="seg"><template x-for="[k,l] in [['start','at the start of the night'],['middle','in the middle'],['end','at the end']]">
           <button :class="stdPhase===k && 'on'" @click="stdPhase=k; loadStdList()" x-text="l"></button></template></span>
       </div>

@@ -64,9 +64,12 @@ def test_printable_night_plan(client):
     d = night_plan(p, rid, n["id"])
     assert d["rows"] and d["rows"][0]["start_local"] and d["rows"][0]["start_ut"] and d["starlist"]
     sci = next(r for r in d["rows"] if r["kind"] == "science")
-    assert sci["ra"] and sci["dec"].startswith(("+", "-")) and sci["exposures"]
+    assert sci["ra"] and sci["dec"].startswith(("+", "-")) and sci["minutes"] and sci["needed_min"]
+    t = next(x for x in d["targets"] if x["id"] == sci["target_id"])                 # each target is summarized
+    q = next(x for x in t["pointings"] if x["role"] == "science")
+    assert q["configuration_name"] and q["exposure_summary"] and q["minutes"] and t["windows"]
     html = c.get(f"/runs/{rid}/print?night={n['id']}").text
-    assert "Afternoon calibrations" in html and sci["label"] in html
+    assert "Afternoon calibrations" in html and sci["label"] in html and q["name"] in html and q["exposure_summary"] in html
 
 
 def test_simple_preset_overhead():
@@ -154,9 +157,10 @@ def test_block_starlist_line_matches_export(client):
     c, p, rid = client
     n = p.get_run(rid)["nights"][0]["id"]
     b = next(x for x in p.list_blocks(rid, night_id=n) if x["kind"] == "science" and x["start_utc"])
-    line = c.get(f"/api/blocks/{b['id']}/starlist_line").json()["line"]
-    full = p.starlist(rid, night_id=n, comments=False)["text"]
-    assert line in full.splitlines() and "rotdest=" in line and "rotmode=pa" in line
+    lines = c.get(f"/api/blocks/{b['id']}/starlist_line").json()["line"].splitlines()   # one per pointing of the target
+    full = p.starlist(rid, night_id=n, comments=False)["text"].splitlines()
+    assert len(lines) == len(p.list_pointings(target_id=b["target_id"])) > 1
+    assert all(l in full and "rotdest=" in l and "rotmode=pa" in l for l in lines)
     std = next(x for x in p.list_blocks(rid, night_id=n) if x["kind"] == "standard")
     assert "vmag=" in c.get(f"/api/blocks/{std['id']}/starlist_line").json()["line"]
 

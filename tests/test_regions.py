@@ -57,3 +57,27 @@ def test_round_trip_with_the_export(tmp_path):
         assert m["name"] != src["name"] and m["name"].startswith("Y_")                 # names in use are replaced
     with pytest.raises(ValidationError, match="fk5"):
         p.preview_regions(t2["id"], "physical\nbox(1,2,3,4,0)")
+
+
+def test_target_export_reads_back_as_the_same_pointings(tmp_path):
+    """"Export DS9 regions" on a target is the inverse of "Import DS9 regions": positions, angles (including the
+    half-turn), names and sky pointings survive the round trip."""
+    from fastapi.testclient import TestClient
+    from obsplan.web.app import create_app
+    db = tmp_path / "reg.sqlite"
+    p = Project(db)
+    rid = p.create_run("regions")["id"]
+    t = p.add_target(rid, "NGC 4214", ra=183.91333, dec=36.32694)
+    other = p.add_target(rid, "Elsewhere", ra=10.0, dec=-5.0)
+    p.add_pointing(other["id"], pa=10)
+    made = [p.add_pointing(t["id"], pa=30.0, name="core"), p.add_pointing(t["id"], pa=215.5, east_arcsec=25, north_arcsec=-8, name="arm"),
+            p.add_pointing(t["id"], pa=30.0, east_arcsec=120, role="sky", name="core_sky")]
+    r = TestClient(create_app(str(db))).get(f"/api/targets/{t['id']}/regions.reg")
+    assert r.status_code == 200 and 'filename="NGC_4214_pointings.reg"' in r.headers["content-disposition"]
+    text = r.text
+    assert text.startswith("# Region file format: DS9") and "\nfk5\n" in text and text.count("polygon(") == 3   # this target only
+    back = [it for it in p.preview_regions(t["id"], text)["items"] if it["shape"] == "polygon"]
+    assert [(it["label"], it["role"]) for it in back] == [("core", "science"), ("arm", "science"), ("core_sky", "sky")]
+    for it, m in zip(back, made):
+        assert it["pa"] == pytest.approx(m["pa"], abs=0.02) and it["slicer"] == "medium"
+        assert it["ra"] == pytest.approx(m["ra"], abs=1e-6) and it["dec"] == pytest.approx(m["dec"], abs=1e-6)

@@ -36,7 +36,8 @@
       <span class="muted small" x-text="`${checked.length} selected`"></span>
       <button class="sm" @click="bulk.show=true">Edit selected</button>
       <button class="sm" @click="resolveChecked()" title="look up coordinates, velocity and distance in NED">Look up in NED</button>
-      <button class="sm" @click="queueTargets(checked)">Add to schedule</button>
+      <button class="sm" @click="queueTargets(checked)" title="put them on the Schedule page's Staged list">Stage for scheduling</button>
+      <button class="sm danger" @click="deleteChecked()" title="delete the selected targets and their pointings">Delete selected</button>
     </span></template>
     <details class="pop" x-data @click.outside="$el.open = false"><summary class="btn sm">Columns</summary>
       <div class="pop-menu"><template x-for="c in optCols()"><label class="inline small"><input type="checkbox" :checked="shown.includes(c.k)" @change="toggleCol(c.k)"><span x-text="c.l"></span></label></template></div></details>

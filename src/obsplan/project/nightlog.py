@@ -72,21 +72,17 @@ def default_setups(p, run_id, night_id, scope: str = "night") -> list[dict]:
     if scope == "all":
         cur = [c for c in p.list_configurations(run_id)]
         return [setup_from_config(c["params"], "", inst) for c in cur] or [setup_from_config({})]
-    used = []
+    used, groups = [], {}
     for b in _night_blocks(p, run_id, night_id):
-        cid = b.get("effective_configuration_id")
-        if b["kind"] == "science" and cid in cfgs and cid not in used:
-            used.append(cid)
+        if b["kind"] != "science":
+            continue
+        for cid in b.get("configuration_ids") or []:
+            if cid in cfgs and cid not in used:
+                used.append(cid)
+                groups[cid] = p.get_target(b["target_id"]).get("group") if b.get("target_id") else None
     if not used:
         d = next((c for c in cfgs.values() if c.get("is_default")), None) or next(iter(cfgs.values()), None)
         used = [d["id"]] if d else []
-    groups = {}
-    for b in _night_blocks(p, run_id, night_id):
-        if b["kind"] == "science" and b.get("effective_configuration_id") in used:
-            g = None
-            if b.get("target_id"):
-                g = p.get_target(b["target_id"]).get("group")
-            groups.setdefault(b["effective_configuration_id"], g)
     return [setup_from_config(cfgs[c]["params"], groups.get(c) or "", inst) for c in used] or [setup_from_config({})]
 
 
@@ -140,71 +136,77 @@ def save_log(p, night_id, revision=None, **fields) -> dict:
 
 
 def rows_from_plan(p, run_id, night_id) -> list[dict]:
-    """One row per planned exposure (science and sky), standards and calibrations, in the night's order."""
+    """One row per planned exposure of every pointing of the targets on the night (in the night's order, pointings
+    in their own order), plus standards and calibrations.  The plan only says which targets and when; the rows are
+    the exposures you set for their pointings, as a starting point to fill in."""
     rows = []
     recipes = {r["id"]: r for r in p.list_recipes(run_id)}
     pts = {x["id"]: x for x in p.list_pointings(run_id)}
     cfgs = {c["id"]: c for c in p.list_configurations(run_id, current_only=False)}
+    inst = p.instrument(run_id)
     blocks = _night_blocks(p, run_id, night_id)
-    used = [b.get("effective_configuration_id") for b in blocks if b["kind"] in ("science", "sky")]
-    several = len({c for c in used if c is not None}) > 1
+    several = len({c for b in blocks if b["kind"] == "science" for c in b.get("configuration_ids") or []}) > 1
     cur_cfg = None
     for b in blocks:
-        cid = b.get("effective_configuration_id")
-        if several and b["kind"] in ("science", "sky") and cid is not None and cid != cur_cfg:
-            cur_cfg = cid
-            rows.append(dict(kind="separator", target=_cfg_title(cfgs.get(cid))))
         if b["kind"] == "calibration":
             rows.append(_blank_row(target=b["label"] or "calibrations", obs_type="cal"))
-            continue
-        if b["kind"] == "buffer":
-            continue
-        if b["kind"] == "standard":
+        elif b["kind"] == "standard":
             rows.append(_blank_row(target=b["label"], obs_type="std", pa=b.get("pa") if b.get("pa") is not None else ""))
+        elif b["kind"] == "science":
+            for q in b.get("pointings") or []:
+                if q["role"] != "science":
+                    continue
+                cid = q.get("configuration_id")
+                if several and cid is not None and cid != cur_cfg:
+                    cur_cfg = cid
+                    rows.append(dict(kind="separator", target=_cfg_title(cfgs.get(cid))))
+                rows += _pointing_rows(inst, q, recipes, pts)
+    return rows
+
+
+def _pointing_rows(inst, q: dict, recipes: dict, pts: dict) -> list[dict]:
+    """The exposures planned at one pointing (``q``: a pointing of a block, see ``Project._target_plan``)."""
+    rows = []
+    rp = (recipes.get(q.get("recipe_id")) or {}).get("params", {})
+    rp = inst.normalize_recipe(rp) if hasattr(inst, "normalize_recipe") else rp
+    n_exp = int(rp.get("n_exp") or 1)
+    tb = rp.get("exptime_s") or ""
+    tr = rp.get("red_exptime_s") or tb
+    nr = int(rp.get("n_red") or n_exp)
+    name, pa = q["name"], q.get("pa")
+    seq = q.get("sequence") or ["block"] * int(rp.get("repeats") or 1)
+    steps = inst.recipe_steps(rp) if hasattr(inst, "recipe_steps") else []
+    sky_name = None
+    if "sky" in seq or any(s["kind"] == "sky" for s in steps):
+        p_ = pts.get(q["id"]) or {}
+        sky_name = pts[p_["sky_ids"][0]]["name"] if p_.get("sky_ids") and p_["sky_ids"][0] in pts else f"{name}_sky"
+    first = True
+    if steps:                                         # a step-by-step preset: one row per exposure of each step
+        for _ in range(int(q.get("repeats") or 1)):
+            for s in steps:
+                sky = s["kind"] == "sky"
+                n = max(s["blue_n"], 1 if s["red_n"] else 0)
+                note = f"{s['red_n']} red per {s['blue_n']} blue" if s["red_n"] and s["blue_n"] and s["red_n"] != s["blue_n"] else ""
+                for k in range(n):
+                    rows.append(_blank_row(target=sky_name if sky else name, b_exptime=s["blue_s"] if s["blue_n"] else "",
+                                           r_exptime=s["red_s"] if s["red_n"] else "", pa=pa if first or sky else "",
+                                           obs_type="sky" if sky else "sci",
+                                           b_notes=(s["label"] + (f" ({s['dither']})" if s["dither"] else "")) if k == 0 else "",
+                                           r_notes=note if k == 0 else ""))
+                    first = False
+        return rows
+    red_note = f"{nr} red per blue" if nr != n_exp and n_exp else ""
+    for step in seq:
+        if step == "sky":
+            for _ in range(int(rp.get("n_sky") or 1)):
+                rows.append(_blank_row(target=sky_name, b_exptime=rp.get("sky_exptime_s") or "",
+                                       r_exptime=rp.get("sky_red_exptime_s") or rp.get("sky_exptime_s") or "",
+                                       pa=pa, obs_type="sky"))
             continue
-        rp = (recipes.get(b.get("effective_recipe_id")) or {}).get("params", {})
-        inst = p.instrument(run_id)
-        rp = inst.normalize_recipe(rp) if hasattr(inst, "normalize_recipe") else rp
-        n_exp = int(rp.get("n_exp") or 1)
-        tb = rp.get("exptime_s") or ""
-        tr = rp.get("red_exptime_s") or tb
-        nr = int(rp.get("n_red") or n_exp)
-        name = b.get("pointing_name") or b["label"]
-        pa = b.get("pa")
-        role = "sky" if b["kind"] == "sky" else "sci"
-        seq = (b.get("estimate") or {}).get("sequence") or ["block"] * int(rp.get("repeats") or 1)
-        sky_name = None
-        if role == "sci" and "sky" in seq:
-            p_ = pts.get(b.get("pointing_id")) or {}
-            sky_name = pts[p_["sky_ids"][0]]["name"] if p_.get("sky_ids") and p_["sky_ids"][0] in pts else f"{name}_sky"
-        first = True
-        steps = inst.recipe_steps(rp) if hasattr(inst, "recipe_steps") else []
-        if steps:                                         # a step-by-step preset: one row per exposure of each step
-            for _ in range(int((b.get("estimate") or {}).get("repeats") or 1)):
-                for s in steps:
-                    sky = s["kind"] == "sky" and role == "sci"
-                    n = max(s["blue_n"], 1 if s["red_n"] else 0)
-                    note = f"{s['red_n']} red per {s['blue_n']} blue" if s["red_n"] and s["blue_n"] and s["red_n"] != s["blue_n"] else ""
-                    for k in range(n):
-                        rows.append(_blank_row(target=sky_name if sky else name, b_exptime=s["blue_s"] if s["blue_n"] else "",
-                                               r_exptime=s["red_s"] if s["red_n"] else "", pa=pa if first or sky else "",
-                                               obs_type="sky" if sky else role,
-                                               b_notes=(s["label"] + (f" ({s['dither']})" if s["dither"] else "")) if k == 0 else "",
-                                               r_notes=note if k == 0 else ""))
-                        first = False
-            continue
-        red_note = f"{nr} red per blue" if nr != n_exp and n_exp else ""
-        for step in seq:
-            if step == "sky":
-                for _ in range(int(rp.get("n_sky") or 1)):
-                    rows.append(_blank_row(target=sky_name, b_exptime=rp.get("sky_exptime_s") or "",
-                                           r_exptime=rp.get("sky_red_exptime_s") or rp.get("sky_exptime_s") or "",
-                                           pa=pa, obs_type="sky"))
-                continue
-            for _ in range(n_exp):
-                rows.append(_blank_row(target=name, b_exptime=tb, r_exptime=tr, pa=pa if first else "", obs_type=role,
-                                       r_notes=red_note if first else ""))
-                first = False
+        for _ in range(n_exp):
+            rows.append(_blank_row(target=name, b_exptime=tb, r_exptime=tr, pa=pa if first else "", obs_type="sci",
+                                   r_notes=red_note if first else ""))
+            first = False
     return rows
 
 

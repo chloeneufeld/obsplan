@@ -48,22 +48,26 @@ def test_schedule_validation_and_pack(demo):
     p, rid, _ = demo
     n1 = p.get_run(rid)["nights"][0]["id"]
     v = p.validate_night(rid, n1)
-    flagged = [b for b in p.list_blocks(rid, night_id=n1) if v["blocks"].get(b["id"])]
-    assert any(b["label"] == "He2-10_p1" for b in flagged)            # sets below the Nasmyth-deck limit mid-block
+    short = {b["label"] for b in p.list_blocks(rid, night_id=n1) if any(i["code"] == "short" for i in v["blocks"].get(b["id"], []))}
+    assert short == {"He2-10", "NGC4214"} and v["n_errors"] == 0      # two windows drawn shorter than their pointings need
     assert v["scheduled_h"] <= v["allocated_h"] + 0.01
     placed = sorted([b for b in p.list_blocks(rid, night_id=n1)], key=lambda b: b["start_utc"])
+    assert all(b["start_utc"].endswith(":00Z") and b["duration_s"] % 60 == 0 for b in placed)   # to the minute
     for a, b in zip(placed, placed[1:]):
         assert a["end_utc"] <= b["start_utc"]
 
 
-def test_recipe_resize_needs_confirmation(demo):
+def test_windows_resize_freely(demo):
+    """A window's length is the observer's: no confirmation, and it no longer follows the exposure presets."""
     p, rid, _ = demo
-    b = next(b for b in p.list_blocks(rid) if b["effective_recipe_id"] and b["duration_from_recipe"])
-    with pytest.raises(ValidationError):
-        p.update_block(b["id"], duration_s=600)
-    nb = p.update_block(b["id"], duration_s=600, confirm_resize=True)
+    b = next(b for b in p.list_blocks(rid) if b["kind"] == "science" and b["night_id"])
+    assert not b["duration_from_recipe"]                               # settled when it was put on the night
+    nb = p.update_block(b["id"], duration_s=617)
     assert nb["duration_s"] == 600 and not nb["duration_from_recipe"]
-    p.update_block(b["id"], duration_from_recipe=True)
+    assert p.update_block(b["id"], duration_from_recipe=True)["duration_s"] == b["suggested_s"]   # back to the suggestion
+    p.update_block(b["id"], duration_s=b["duration_s"])
+    staged = next(b for b in p.list_blocks(rid) if b["kind"] == "science" and not b["night_id"])
+    assert staged["duration_from_recipe"] and staged["duration_s"] == staged["suggested_s"]
 
 
 def test_exports(demo):
@@ -78,9 +82,9 @@ def test_exports(demo):
 
 def test_delete_protects_scheduled(demo):
     p, rid, _ = demo
-    b = next(b for b in p.list_blocks(rid) if b["night_id"] and b.get("pointing_id"))
-    with pytest.raises(ValidationError):
-        p.delete_pointing(b["pointing_id"])
+    b = next(b for b in p.list_blocks(rid) if b["night_id"] and b.get("target_id"))
+    with pytest.raises(ValidationError, match="on the schedule"):
+        p.delete_target(b["target_id"])
 
 
 def test_delete_configuration_reassigns(project):

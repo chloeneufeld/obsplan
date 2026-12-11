@@ -27,9 +27,9 @@ This opens a browser window. The first time you run it, it will ask where to kee
 1. **Overview**: add your observing nights.
 2. **Instrument setups**: make your instrument setups and exposure presets, and pick flux standards.
 3. **Targets**: import a catalog or a Keck starlist, or add targets by name (with the NED name resolver), and check visibility.
-4. **Individual target page**: place a target's pointings on the image (a survey image or your own FITS image) and choose its setup and exposures.
-5. **Schedule**: put pointings and standards on each night.
-6. **Export run**: download starlists, finding charts, and a printable plan for each night.
+4. **Individual target page**: place a target's pointings on the image (a survey image or your own FITS image) and choose its setup and exposures. Pointings can be imported from, and exported to, DS9 region files.
+5. **Schedule**: stage the targets you are considering, then give each a window on a night (drag to move, drag an edge to lengthen or shorten), and add standards. Windows are rough, to the minute; the exposures you set on the pointings are a reminder in the plan, and you get a warning if a target's windows look too short for them.
+6. **Export run**: download starlists, finding charts, and a printable plan for each night that lists every target's pointings, setups and planned exposures.
 
 During your observing night, **Schedule → Tonight** has a clock, a checklist, and what is next, and **Observing log** contains a sheet for keeping track of your nightly log. **Quick visibility** on the start page lets you check any object on any night without making a run (similar to airmass.org functionality). 
 

@@ -2,7 +2,7 @@
 
 ``load_demo(project)`` creates a run "KCWI demo" with three nights, a small catalog of
 well-known nearby star-forming dwarf galaxies (``demo/targets.csv``, positions approximate) and
-pointings from three made-up starlists, plus two configurations and a scheduled first night so every
+pointings from three made-up starlists, plus two configurations, every target staged and a scheduled first night so every
 page of the web app has something to show.  Nothing here needs the network, and nothing in it comes
 from a real observing program.
 """
@@ -13,6 +13,9 @@ from pathlib import Path
 HERE = Path(__file__).parent / "demo"
 
 NIGHTS = ["2027-03-09", "2027-03-23", "2027-04-06"]
+# targets with a window on the first night, in order, and how long each window is (minutes).  Rough on purpose:
+# two are shorter than their pointings need, so the schedule shows what that looks like.
+NIGHT1 = {"He2-10": 100, "I_Zw_18": 90, "NGC4214": 225, "NGC4449": 175}
 STARLISTS = ["starlist_night1.txt", "starlist_night2.txt", "starlist_night3.txt"]
 
 
@@ -34,13 +37,14 @@ def load_demo(project, name: str = "KCWI demo") -> dict:
     for t in project.list_targets(rid, kind="science"):
         if t["name"] in ("NGC4214", "He2-10", "I_Zw_18", "NGC4449"):
             project.update_target(t["id"], lines=["Hbeta", "OIII5007", "Halpha", "NII6583", "SII6716"])
-    # queue every science pointing and schedule night 1 in starlist order
-    project.queue_pointings(rid)
+    # stage every science target and give four of them a window on night 1, between two flux standards
+    project.stage_targets(rid)
     blocks = {b["label"]: b for b in project.list_blocks(rid)}
     n1 = nights[0]["id"]
     order = [project.add_block(rid, kind="standard", standard_name="g191b2b", night_id=n1, label="g191b2b")["id"]]
-    for lbl in ("IZw18_p0", "He2-10_p0", "He2-10_p1", "NGC4214_p0", "NGC4214_p1", "NGC4449_p0"):
+    for lbl, minutes in NIGHT1.items():
         if lbl in blocks:
+            project.update_block(blocks[lbl]["id"], duration_s=minutes * 60)
             order.append(blocks[lbl]["id"])
     order.append(project.add_block(rid, kind="standard", standard_name="hz44", night_id=n1, label="hz44")["id"])
     project.pack_night(rid, n1, order)

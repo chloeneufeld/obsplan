@@ -276,6 +276,14 @@ def create_app(db_path: str | None = None) -> FastAPI:
         proj.delete_target(tid, remove_blocks=remove_blocks)
         return dict(ok=True)
 
+    @app.post("/api/runs/{rid}/targets/delete")
+    def delete_targets(rid: int, body: dict = Body(...)):
+        """Delete several targets.  ``check`` only reports which of them are on the schedule."""
+        ids = [int(i) for i in body.get("ids") or []]
+        if body.get("check"):
+            return dict(scheduled=proj.scheduled_targets(ids))
+        return proj.delete_targets(ids, remove_blocks=bool(body.get("remove_blocks")))
+
     @app.post("/api/runs/{rid}/targets/bulk")
     def bulk(rid: int, body: dict = Body(...)):
         return proj.bulk_update_targets(body["ids"], preview=body.get("preview", True), **body.get("fields", {}))
@@ -673,9 +681,14 @@ def create_app(db_path: str | None = None) -> FastAPI:
         proj.delete_block(bid)
         return dict(ok=True)
 
+    @app.post("/api/runs/{rid}/stage")
+    def stage(rid: int, body: dict = Body(default={})):
+        """Stage targets for scheduling (all science targets not yet in the plan when no ids are given)."""
+        return proj.stage_targets(rid, body.get("target_ids"), body.get("schedule_id"), again=bool(body.get("again")))
+
     @app.post("/api/runs/{rid}/queue")
     def queue(rid: int, body: dict = Body(default={})):
-        return proj.queue_pointings(rid, body.get("pointing_ids"), body.get("recipe_id"))
+        return proj.queue_pointings(rid, body.get("pointing_ids"))
 
     @app.post("/api/runs/{rid}/blocks/{bid}/schedule")
     def schedule_block(rid: int, bid: int, body: dict = Body(...)):
@@ -793,6 +806,14 @@ def create_app(db_path: str | None = None) -> FastAPI:
         return PlainTextResponse(proj.regions(rid, target_id, slices),
                                  headers={"Content-Disposition": f'attachment; filename="{_fname(run, "footprints")}.reg"'})
 
+    @app.get("/api/targets/{tid}/regions.reg")
+    def target_regions(tid: int, slices: bool = False):
+        """One target's pointings as DS9 regions (fk5 polygons): what "Import DS9 regions" reads back."""
+        t = proj.get_target(tid)
+        name = re.sub(r"[^A-Za-z0-9._+-]+", "_", t["name"]).strip("_") or "target"
+        return PlainTextResponse(proj.regions(t["run_id"], tid, slices),
+                                 headers={"Content-Disposition": f'attachment; filename="{name}_pointings.reg"'})
+
     @app.get("/api/runs/{rid}/export/night_plan.csv")
     def export_night_plan(rid: int, night_id: int):
         run = proj.get_run(rid)
@@ -803,13 +824,14 @@ def create_app(db_path: str | None = None) -> FastAPI:
         val = proj.validate_night(rid, night_id)
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(["start_local", "end_local", "start_utc", "end_utc", "kind", "label", "target", "pa", "configuration",
-                    "recipe", "duration_min", "issues"])
+        w.writerow(["start_local", "end_local", "start_utc", "end_utc", "kind", "target", "setup", "pointings",
+                    "window_min", "needed_min", "notes", "issues"])
         for b in bl:
             iss = "; ".join(i["message"] for i in val["blocks"].get(b["id"], []))
             w.writerow([local_str(Time(b["start_utc"]), site), local_str(Time(b["end_utc"]), site), b["start_utc"],
-                        b["end_utc"], b["kind"], b["label"], b.get("target_name", ""), b.get("pa", ""),
-                        b.get("configuration_name", ""), b.get("recipe_name", ""), round(b["duration_s"] / 60, 1), iss])
+                        b["end_utc"], b["kind"], b["label"], b.get("configuration_name") or "",
+                        " ".join(q["name"] for q in b.get("pointings") or []), round(b["duration_s"] / 60),
+                        round(b["needed_s"] / 60) if b.get("needed_s") else "", b.get("notes") or "", iss])
         date = next(n["date"] for n in run["nights"] if n["id"] == night_id)
         return PlainTextResponse(buf.getvalue(), media_type="text/csv",
                                  headers={"Content-Disposition": f'attachment; filename="{_fname(run, "plan_" + date)}.csv"'})
