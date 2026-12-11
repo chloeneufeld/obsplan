@@ -1,2 +1,0 @@
-alpinejs 3.17.6 (MIT) https://alpinejs.dev
-plotly.js-basic-dist-min 2.35.3 (MIT) https://plotly.com/javascript/

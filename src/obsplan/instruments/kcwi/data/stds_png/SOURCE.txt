@@ -1,2 +1,0 @@
-KCWI_DRP kcwidrp/data/stds/*.png, ref master
-https://raw.githubusercontent.com/Keck-DataReductionPipelines/KCWI_DRP/master/kcwidrp/data/stds/<name>.png

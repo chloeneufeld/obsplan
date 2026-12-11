@@ -1,9 +1,0 @@
-hz44            13 23 35.3700  36 07 59.9999 2000
-bd33d2642       15 51 59.8600  32 56 54.8002 2000
-NGC5253_C       13 39 55.9008  -31 38 24.0000 2000 rotdest=0.00 rotmode=pa
-NGC5253_OS_1    13 39 57.8586  -31 38 41.9991 2000 rotdest=0.00 rotmode=pa raoffset=-25.00 decoffset=18.00
-NGC5253_OS_2    13 39 53.5518  -31 38 01.9987 2000 rotdest=0.00 rotmode=pa raoffset=30.00 decoffset=-22.00
-NGC2366_p0      07 28 54.7992  69 12 19.0080 2000 rotdest=160.00 rotmode=pa
-NGC2366_sky     07 28 35.9970  69 13 58.9441 2000 rotdest=160.00 rotmode=pa
-UGC4483_p0      08 36 58.0992  69 46 36.0120 2000 rotdest=0.00 rotmode=pa
-UGC5340_p0      09 58 00.1992  28 49 30.0000 2000 rotdest=110.00 rotmode=pa
