@@ -206,6 +206,8 @@ table.steps td, table.steps th { padding-left: 5px; padding-right: 5px; }
 table.steps td > select { padding-right: 22px; }
 table.steps td .sm.ghost { padding: 2px 5px; }
 table.steps td.nx { white-space: nowrap; color: var(--faint); }
+button.match { display: block; margin-top: 3px; padding: 0; border: none; background: none; color: var(--accent); font-size: 11.5px; cursor: pointer; text-align: left; }
+button.match:hover { text-decoration: underline; }
 table.steps td.nx input { width: 62px; margin: 0 4px; }
 table.steps td.nx input:first-child { width: 48px; margin-left: 0; }
 table.steps td.dz input, table.steps td.dz input:first-child { width: 62px; margin: 0 4px 0 0; }

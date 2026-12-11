@@ -19,6 +19,7 @@ from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFil
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from sqlalchemy.exc import OperationalError
 
 from .. import __version__
 from ..instruments import get_instrument
@@ -81,6 +82,16 @@ def create_app(db_path: str | None = None) -> FastAPI:
     @app.exception_handler(ValueError)
     async def _val(_, e: ValueError):
         return err(422, "invalid", str(e))
+
+    @app.exception_handler(OperationalError)
+    async def _db(_, e: OperationalError):
+        """The database file could not be read or written: say so in the page instead of failing silently."""
+        why = str(getattr(e, "orig", e))
+        hint = ("The change was not saved; try it again. If your data folder is in OneDrive, Dropbox or iCloud, the sync "
+                "program may have been using the file: wait for it to finish, or set the folder to stay on this computer.")
+        if "locked" in why:
+            hint = "The change was not saved because the database was busy; try it again. Is obsplan running twice?"
+        return err(503, "storage", f"Could not write to your data folder ({why}). {hint}")
 
     @app.exception_handler(KeyError)
     async def _ke(_, e: KeyError):
@@ -468,52 +479,62 @@ def create_app(db_path: str | None = None) -> FastAPI:
         return list_images(_img_dir(tid))
 
     @app.post("/api/targets/{tid}/fits")
-    async def upload_fits(tid: int, file: UploadFile = File(...)):
-        from ..surveys.custom import save_upload, MAX_BYTES
-        raw = await file.read(MAX_BYTES + 1)
+    def upload_fits(tid: int, file: UploadFile = File(...)):
+        """Keep a copy of an uploaded image in the data folder (written in pieces; any size)."""
+        from ..surveys.custom import save_upload
         try:
-            return save_upload(_img_dir(tid), file.filename or "image.fits", raw)
+            return save_upload(_img_dir(tid), file.filename or "image.fits", file.file)
+        except ValueError as e:
+            return err(422, "invalid", str(e))
+
+    @app.post("/api/targets/{tid}/fits/link")
+    def link_fits(tid: int, body: dict = Body(...)):
+        """Use a file where it is on this computer, without copying it (for large files)."""
+        from ..surveys.custom import link_file
+        try:
+            return link_file(_img_dir(tid), body.get("path") or "")
         except ValueError as e:
             return err(422, "invalid", str(e))
 
     @app.delete("/api/targets/{tid}/fits/{name}")
     def delete_fits(tid: int, name: str):
-        from ..surveys.custom import safe_name
-        p = _img_dir(tid) / safe_name(name)
-        if not p.exists():
+        from ..surveys.custom import remove
+        if not remove(_img_dir(tid), name):
             raise NotFound(name)
-        p.unlink()
         return dict(ok=True)
+
+    def _own_file(tid, name):
+        from ..surveys.custom import resolve
+        p = resolve(_img_dir(tid), name)
+        if p is None:
+            raise NotFound(name)
+        if not p.exists():
+            raise ValidationError(f"{name} is not at {p} any more (moved, or on a drive that is not connected)")
+        return p
 
     @app.get("/api/targets/{tid}/fits/{name}.json")
     def fits_meta(tid: int, name: str, size: int = 575, pixscale: float = 0.262, ra: float | None = None, dec: float | None = None):
         """The grid the image is shown on (same shape as image.json), and whether the image covers that field."""
-        from ..surveys.custom import describe, safe_name
-        p = _img_dir(tid) / safe_name(name)
-        if not p.exists():
-            raise NotFound(name)
-        c = _own_grid(tid, size, pixscale, ra, dec)
-        info = describe(p)
+        from ..surveys.custom import describe
         from ..astronomy.coords import parse_coord, separation_arcsec
+        info = describe(_own_file(tid, name))
+        c = _own_grid(tid, size, pixscale, ra, dec)
         sep = separation_arcsec(parse_coord(c.request["ra"], c.request["dec"]), parse_coord(info["center_ra"], info["center_dec"]))
         half = 0.5 * info["pixscale_arcsec"] * (info["nx"] ** 2 + info["ny"] ** 2) ** 0.5 + 0.71 * size * pixscale
-        warn = [f"{info['name']} does not cover this field (its center is {sep / 60:.1f}′ away)"] if sep > half else []
-        return dict(wcs=c.wcs_dict(), provenance=dict(layer="own", name=info["name"], pixscale_arcsec=info["pixscale_arcsec"],
+        warn = [f"{name} does not cover this field (its center is {sep / 60:.1f}′ away)"] if sep > half else []
+        return dict(wcs=c.wcs_dict(), provenance=dict(layer="own", name=name, pixscale_arcsec=info["pixscale_arcsec"],
                                                       synthetic=False), warnings=warn)
 
     @app.get("/api/targets/{tid}/fits/{name}.png")
     def fits_png(tid: int, name: str, size: int = 575, pixscale: float = 0.262, ra: float | None = None,
                  dec: float | None = None, stretch: str = "asinh", pmin: float = 1.0, pmax: float = 99.5, cmap: str = "gray",
                  v: str | None = None):
-        """The uploaded image resampled onto the grid of fits/{name}.json.  ``v`` (the file's modification time)
-        makes the address change when the file does, so the browser can keep the picture."""
-        from ..surveys.custom import load_2d, reproject_to, render_png, safe_name
-        p = _img_dir(tid) / safe_name(name)
-        if not p.exists():
-            raise NotFound(name)
+        """The image resampled onto the grid of fits/{name}.json; only the part of the file in view is read.
+        ``v`` (the file's modification time) makes the address change when the file does, so the browser can keep
+        the picture."""
+        from ..surveys.custom import resample, render_png
         c = _own_grid(tid, size, pixscale, ra, dec)
-        data, w = load_2d(p)
-        arr = reproject_to(data, w, c.wcs, c.shape)
+        arr = resample(_own_file(tid, name), c.wcs, c.shape)
         return Response(render_png(arr, stretch, pmin, pmax, cmap), media_type="image/png",
                         headers={"Cache-Control": "max-age=3600" if v else "no-cache"})
 

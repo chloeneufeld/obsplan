@@ -15,7 +15,7 @@ function targetPage() {
     mos: { show: false, n_along: 3, n_across: 1, overlap: 2, pa: 0, preview: [] },
     ptEst: null, slLine: "",
     // your own FITS images of this target; shown with the same overlay as a survey image
-    own: [], ownView: OP.pref("ownView", { stretch: "asinh", pmax: 99.5 }), otherImage: null,
+    own: [], ownBad: [], ownPath: "", ownBusy: "", ownView: OP.pref("ownView", { stretch: "asinh", pmax: 99.5 }), otherImage: null,
     reg: { show: false, text: "", file: "", items: [], warnings: [], cfg: null, error: "", busy: false },
     // target-level setup
     newCfg: { show: false, slicer: "medium", name: "" },
@@ -361,21 +361,44 @@ function targetPage() {
     async loadOwn() {
       const t = this.selT; if (!t) return;
       const l = await OP.api("GET", `/api/targets/${t.id}/fits`, undefined, { quiet: true }).catch(() => []);
-      if (this.selT === t) this.own = l.filter((x) => !x.error);
+      if (this.selT === t) { this.own = l.filter((x) => !x.error); this.ownBad = l.filter((x) => x.error); }
     },
+    ownIsLinked() { const f = this.own.find((x) => x.name === this.ownName()); return !!(f && f.linked); },
+    async ownAdded(last) {
+      await this.loadOwn();
+      if (!last) return;
+      if (this.$refs.addimg) this.$refs.addimg.open = false;
+      this.showImage("own:" + last.name);
+      OP.toast(`Added ${last.name}. B switches between it and the survey image.`, "ok", 6000);
+    },
+    // a copy kept in the data folder
     async addOwn(ev) {
       const files = [...ev.target.files]; ev.target.value = ""; if (!files.length) return;
       let last = null;
       for (const f of files) {
+        this.ownBusy = `Copying ${f.name} (${f.size > 1e9 ? (f.size / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(f.size / 1e6)) + " MB"})…`;
         const fd = new FormData(); fd.append("file", f);
         try { last = await OP.api("POST", `/api/targets/${this.selT.id}/fits`, fd); } catch (e) { /* the reason is shown as a message */ }
       }
+      this.ownBusy = "";
+      await this.ownAdded(last);
+    },
+    // a file used where it is
+    async linkOwn() {
+      const path = this.ownPath.trim(); if (!path) return;
+      this.ownBusy = "Reading the header…";
+      try { const r = await OP.post(`/api/targets/${this.selT.id}/fits/link`, { path }); this.ownPath = ""; this.ownBusy = ""; await this.ownAdded(r); }
+      catch (e) { this.ownBusy = ""; }
+    },
+    async forgetOwn(name) {
+      await OP.del(`/api/targets/${this.selT.id}/fits/${encodeURIComponent(name)}`);
       await this.loadOwn();
-      if (last) { this.showImage("own:" + last.name); OP.toast(`Added ${last.name}. B switches between it and the survey image.`, "ok", 6000); }
     },
     async removeOwn() {
       const name = this.ownName(); if (!name) return;
-      if (!(await OP.confirm(`Remove ${name} from ${this.selT.name}? The copy in your data folder is deleted.`, { ok: "Remove", danger: true }))) return;
+      const linked = this.ownIsLinked();
+      const msg = linked ? `Unlink ${name} from ${this.selT.name}? The file itself is not touched.` : `Remove ${name} from ${this.selT.name}? The copy in your data folder is deleted.`;
+      if (!(await OP.confirm(msg, { ok: linked ? "Unlink" : "Remove", danger: !linked }))) return;
       await OP.del(`/api/targets/${this.selT.id}/fits/${encodeURIComponent(name)}`);
       this.otherImage = null; this.survey = OP.pref("survey", "auto"); await this.loadOwn(); this.loadImage();
     },

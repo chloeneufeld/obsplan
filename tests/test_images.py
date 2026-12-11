@@ -81,3 +81,84 @@ def test_fits_upload_list_render_delete(client):
     assert c.get(f"/api/targets/{t['id']}/fits").json() == []
     assert c.delete(f"/api/targets/{t['id']}/fits/..%2F..%2Fobsplan.sqlite").status_code == 404   # names are sanitized
     assert p.path.exists()
+
+
+def _big_file(path, n=6000, scale=0.2, planes=0, bscale=False):
+    """A large image written straight to disk (never held in memory): a point source every 500 pixels."""
+    from astropy.io import fits
+    from astropy.wcs import WCS
+    w = WCS(naxis=3 if planes else 2)
+    w.wcs.ctype = ["RA---TAN", "DEC--TAN"] + (["WAVE"] if planes else [])
+    w.wcs.crval = [150.0, 2.0] + ([5000] if planes else [])
+    w.wcs.crpix = [n / 2 + 0.5, n / 2 + 0.5] + ([1] if planes else [])
+    w.wcs.cdelt = [-scale / 3600, scale / 3600] + ([1] if planes else [])
+    shape = ((planes, n, n) if planes else (n, n))
+    hdr = fits.Header()
+    hdr["SIMPLE"], hdr["BITPIX"], hdr["NAXIS"] = True, (16 if bscale else -32), len(shape)
+    for i, v in enumerate(reversed(shape), 1):
+        hdr[f"NAXIS{i}"] = v
+    if bscale:
+        hdr["BSCALE"], hdr["BZERO"] = 0.5, 100.0
+    hdr.extend(w.to_header())
+    hdr.tofile(path, overwrite=True)
+    with open(path, "rb+") as f:
+        size = len(hdr.tostring()) + int(np.prod(shape)) * abs(hdr["BITPIX"]) // 8
+        f.seek(-(-size // 2880) * 2880 - 1)                 # FITS files are padded to blocks of 2880 bytes
+        f.write(b"\0")
+    with fits.open(path, mode="update", memmap=True, do_not_scale_image_data=True) as hl:
+        d = hl[0].data
+        d[..., ::500, ::500] = 1000
+        d[..., n // 2, n // 2] = 5000                      # brightest pixel exactly at the reference position
+    return w
+
+
+@pytest.mark.parametrize("kind", ["image", "cube", "scaled integers"])
+def test_large_files_are_read_only_where_needed(tmp_path, kind):
+    """A view of a 144 MB image (or a 0.5 GB cube) reads a small part of the file, not all of it."""
+    import tracemalloc
+    from astropy.wcs import WCS
+    from obsplan.surveys.custom import describe, resample
+    p = tmp_path / "big.fits"
+    n = 6000 if kind != "cube" else 3000
+    _big_file(p, n=n, planes=15 if kind == "cube" else 0, bscale=kind == "scaled integers")
+    assert p.stat().st_size > (70e6 if kind == "scaled integers" else 140e6)
+    out_w = WCS(naxis=2)
+    out_w.wcs.ctype = ["RA---TAN", "DEC--TAN"]; out_w.wcs.crval = [150.0, 2.0]; out_w.wcs.crpix = [150.5, 150.5]
+    out_w.wcs.cdelt = [-0.262 / 3600, 0.262 / 3600]
+    tracemalloc.start()
+    info = describe(p)
+    out = resample(p, out_w, (300, 300))                           # a 79" view: about 400 x 400 input pixels
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert (info["nx"], info["ny"]) == (n, n) and info["pixscale_arcsec"] == pytest.approx(0.2, rel=1e-3)
+    y, x = np.unravel_index(np.nanargmax(out), out.shape)
+    assert abs(x - 149.5) <= 1 and abs(y - 149.5) <= 1             # the bright pixel is at the view's center
+    assert np.nanmax(out) > (500 if kind != "scaled integers" else 1000)
+    assert peak < 60e6, f"peak memory {peak / 1e6:.0f} MB"
+    # a view wider than the whole image: every n-th pixel is read, and the picture has a border of blank sky
+    out_w.wcs.cdelt = [-6.0 / 3600, 6.0 / 3600]
+    tracemalloc.start()
+    wide = resample(p, out_w, (300, 300))
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert np.isnan(wide[0, 0]) and np.isfinite(wide[150, 150]) and peak < 60e6, f"peak memory {peak / 1e6:.0f} MB"
+
+
+def test_link_a_file_in_place(client, tmp_path):
+    c, p, rid = client
+    t = next(x for x in p.list_targets(rid) if x["name"] == "NGC4449")
+    src = tmp_path / "deep field.fits"
+    src.write_bytes(_fits_bytes(t["ra"], t["dec"]))
+    r = c.post(f"/api/targets/{t['id']}/fits/link", json=dict(path=str(src)))
+    assert r.status_code == 200 and r.json()["linked"] and r.json()["name"] == "deep_field.fits"
+    listed = c.get(f"/api/targets/{t['id']}/fits").json()
+    assert [(x["name"], x["linked"], x["path"]) for x in listed] == [("deep_field.fits", True, str(src))]
+    assert not (p.path.parent / "images" / f"target-{t['id']}" / "deep_field.fits").exists()       # nothing was copied
+    assert c.get(f"/api/targets/{t['id']}/fits/deep_field.fits.png?size=100").content[:4] == b"\x89PNG"
+    assert c.post(f"/api/targets/{t['id']}/fits/link", json=dict(path="relative.fits")).status_code == 422
+    assert "no file" in c.post(f"/api/targets/{t['id']}/fits/link", json=dict(path=str(tmp_path / "nope.fits"))).json()["error"]["message"]
+    src.rename(tmp_path / "moved.fits")                                                           # the file goes away
+    assert "not found" in c.get(f"/api/targets/{t['id']}/fits").json()[0]["error"]
+    assert c.get(f"/api/targets/{t['id']}/fits/deep_field.fits.json").status_code == 422
+    assert c.delete(f"/api/targets/{t['id']}/fits/deep_field.fits").status_code == 200           # forgets the link
+    assert c.get(f"/api/targets/{t['id']}/fits").json() == [] and (tmp_path / "moved.fits").exists()

@@ -28,7 +28,8 @@
                 <td><input x-model="s.label" :placeholder="s.kind==='sky' ? 'Sky' : 'Step ' + (i+1)"></td>
                 <td><select x-model="s.kind"><option value="science">science</option><option value="sky">sky</option></select></td>
                 <td class="nx"><input type="number" min="0" x-model.number="s.blue_n" title="Number of blue exposures (0: none)"><span>×</span><input type="number" min="0" x-model.number="s.blue_s" title="Length of each, in seconds"><span class="u">s</span></td>
-                <td class="nx"><input type="number" min="0" x-model.number="s.red_n" title="Number of red exposures (0: none)"><span>×</span><input type="number" min="0" x-model.number="s.red_s" title="Length of each, in seconds"><span class="u">s</span></td>
+                <td class="nx"><input type="number" min="0" x-model.number="s.red_n" title="Number of red exposures (0: none)"><span>×</span><input type="number" min="0" x-model.number="s.red_s" title="Length of each, in seconds"><span class="u">s</span>
+                  <template x-if="redHint(s.blue_n, s.blue_s, s.red_n, s.red_s)"><button type="button" class="match" :title="redWhy(s.blue_n, s.blue_s, s.red_n)" @click="s.red_s = redFor(s.blue_n, s.blue_s, s.red_n).s; save()" x-text="'match blue: ' + redHint(s.blue_n, s.blue_s, s.red_n, s.red_s).s + ' s'"></button></template></td>
                 <td class="nx dz"><template x-if="s.kind !== 'sky'"><span><input type="number" step="0.1" x-model.number="s.dither_a" placeholder="0" :title="cur.params.dither_frame === 'slicer' ? 'Along the slices (″)' : 'East (″); negative is west'"><input type="number" step="0.1" x-model.number="s.dither_b" placeholder="0" :title="cur.params.dither_frame === 'slicer' ? 'Across the slices (″)' : 'North (″); negative is south'"></span></template></td>
                 <td class="num" x-text="est && est.steps && est.steps[i] ? (est.steps[i].s/60).toFixed(1) + ' min' : ''"></td>
                 <td class="num" style="white-space:nowrap"><button class="sm ghost" @click="moveStep(i,-1)" :disabled="i===0" title="Move up">↑</button><button class="sm ghost" @click="moveStep(i,1)" :disabled="i===cur.params.steps.length-1" title="Move down">↓</button><button class="sm ghost" @click="copyStep(i)" title="Duplicate this step">⧉</button><button class="sm ghost" @click="delStep(i)" title="Remove">✕</button></td>
@@ -58,7 +59,9 @@
             <label class="f">Blue exposures<input type="number" min="0" x-model.number="cur.params.n_exp"></label>
             <label class="f">Blue length (s)<input type="number" min="0" step="10" x-model.number="cur.params.exptime_s"></label>
             <label class="f">Red exposures<input type="number" min="0" x-model.number="cur.params.n_red" :placeholder="cur.params.n_exp"></label>
-            <label class="f">Red length (s)<input type="number" min="0" step="10" x-model.number="cur.params.red_exptime_s" :placeholder="cur.params.exptime_s"></label>
+            <label class="f">Red length (s)<input type="number" min="0" step="10" x-model.number="cur.params.red_exptime_s" :placeholder="cur.params.exptime_s">
+              <template x-if="redHint(cur.params.n_exp, cur.params.exptime_s, cur.params.n_red || cur.params.n_exp, cur.params.red_exptime_s || cur.params.exptime_s)"><button type="button" class="match" :title="redWhy(cur.params.n_exp, cur.params.exptime_s, cur.params.n_red || cur.params.n_exp)"
+                @click.prevent="cur.params.red_exptime_s = redFor(cur.params.n_exp, cur.params.exptime_s, cur.params.n_red || cur.params.n_exp).s; save()" x-text="'match blue: ' + redFor(cur.params.n_exp, cur.params.exptime_s, cur.params.n_red || cur.params.n_exp).s + ' s'"></button></template></label>
           </div>
           <div class="grid4" style="margin-top:8px">
             <label class="f">Repeat the block<input type="number" min="1" x-model.number="cur.params.repeats"></label>
@@ -77,7 +80,9 @@
           <div class="grid4" style="margin-top:8px" x-show="cur.params.sky_pattern && cur.params.sky_pattern !== 'none'">
             <label class="f">Sky exposures per visit<input type="number" min="0" x-model.number="cur.params.n_sky" placeholder="1"></label>
             <label class="f">Blue sky length (s)<input type="number" min="0" step="10" x-model.number="cur.params.sky_exptime_s"></label>
-            <label class="f">Red sky length (s)<input type="number" min="0" step="10" x-model.number="cur.params.sky_red_exptime_s" :placeholder="cur.params.sky_exptime_s"></label>
+            <label class="f">Red sky length (s)<input type="number" min="0" step="10" x-model.number="cur.params.sky_red_exptime_s" :placeholder="cur.params.sky_exptime_s">
+              <template x-if="redHint(cur.params.n_sky || 1, cur.params.sky_exptime_s, cur.params.n_sky || 1, cur.params.sky_red_exptime_s || cur.params.sky_exptime_s)"><button type="button" class="match" :title="redWhy(cur.params.n_sky || 1, cur.params.sky_exptime_s, cur.params.n_sky || 1)"
+                @click.prevent="cur.params.sky_red_exptime_s = redFor(cur.params.n_sky || 1, cur.params.sky_exptime_s, cur.params.n_sky || 1).s; save()" x-text="'match blue: ' + redFor(cur.params.n_sky || 1, cur.params.sky_exptime_s, cur.params.n_sky || 1).s + ' s'"></button></template></label>
             <span></span>
           </div>
 

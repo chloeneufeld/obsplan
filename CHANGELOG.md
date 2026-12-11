@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.1
+
+- **Large FITS images.** There is no size limit any more. **+ FITS** can link a file where it is (paste its path; nothing is copied) or copy one into your data folder. Only the part of the image in view is read, so a file of several GB opens as fast as a small one. Cubes show the median of a sample of planes.
+- **Red exposure suggestions.** In an exposure preset, "match blue" under a red length gives the length that makes the red exposures end with the blue ones, for the number of red exposures entered; click it to use it.
+- Fixed: "disk I/O error" when the data folder is in OneDrive, Dropbox or iCloud. The database no longer uses a write-ahead log, which does not work in synced folders; existing databases are switched when opened. If a change cannot be saved, the page now says so.
+- `scripts/check_private.py` explains what to do when files listed in `.gitignore` are already in git.
+
 ## 0.11.0
 
 - **Step-by-step exposure presets.** A preset can list every stop at a pointing in order (for example Sky 1, Very short, Short, Medium, Deep 1, Sky 2, ...), each with its own blue and red exposures. The time of each step and the total are shown; the steps appear on the target's page, on Tonight and in the printed plan, and "Fill from plan" writes them into the observing log.

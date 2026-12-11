@@ -19,7 +19,14 @@ def make_engine(path: str | Path):
     def _fk(dbapi_conn, _):
         cur = dbapi_conn.cursor()
         cur.execute("PRAGMA foreign_keys=ON")
-        cur.execute("PRAGMA journal_mode=WAL")
+        cur.execute("PRAGMA busy_timeout=5000")
+        # A plain rollback journal, kept as one file that is emptied rather than deleted.  Write-ahead logging
+        # needs a shared-memory file, which fails with "disk I/O error" in folders synced by OneDrive, Dropbox or
+        # iCloud and on network drives; this mode works there too.  An older database is switched over here.
+        try:
+            cur.execute("PRAGMA journal_mode=TRUNCATE")
+        except Exception:            # busy just now: it stays as it was and is switched on a later connection
+            pass
         cur.close()
 
     return eng

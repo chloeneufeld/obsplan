@@ -262,3 +262,31 @@ def test_sdss_gri_cutout_renders_in_color(tmp_path):
     assert c.bands == ["g", "r", "i"]
     rgb = rgb_image(c)
     assert rgb.shape == (40, 40, 3) and rgb[20, 20, 0] > rgb[20, 20, 2]   # i (red) brightest here
+
+
+def test_database_works_in_synced_folders(tmp_path):
+    """No write-ahead log (it fails with "disk I/O error" in OneDrive and similar folders); a database left in that
+    mode by an older version is switched over when it is opened, keeping its contents."""
+    import sqlite3
+    from obsplan.project.db import make_engine
+    f = tmp_path / "old.sqlite"
+    c = sqlite3.connect(f)
+    assert c.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    c.execute("CREATE TABLE t (x)"); c.execute("INSERT INTO t VALUES (7)"); c.commit(); c.close()
+    eng = make_engine(f)
+    with eng.connect() as conn:
+        assert conn.exec_driver_sql("PRAGMA journal_mode").scalar() == "truncate"
+        assert conn.exec_driver_sql("SELECT x FROM t").scalar() == 7
+    eng.dispose()
+    assert not (tmp_path / "old.sqlite-wal").exists() and not (tmp_path / "old.sqlite-shm").exists()
+
+
+def test_write_failure_is_reported(client, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    c, p, rid = client
+    def fail(*a, **k):
+        raise OperationalError("COMMIT", {}, Exception("disk I/O error"))
+    monkeypatch.setattr(type(p), "update_recipe", fail)
+    rc = p.list_recipes(rid)[0]
+    r = c.patch(f"/api/recipes/{rc['id']}", json=dict(name="x", revision=rc["revision"]))
+    assert r.status_code == 503 and "disk I/O error" in r.json()["error"]["message"] and "not saved" in r.json()["error"]["message"]

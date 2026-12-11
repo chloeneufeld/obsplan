@@ -12,6 +12,20 @@ function expPage() {
       const i = this.est.integration, b = i.blue_s / 60, r = i.red_s / 60;
       return Math.abs(b - r) < 0.05 ? `${b.toFixed(1)} min` : `${b.toFixed(1)} / ${r.toFixed(1)} min`;
     },
+    // The arms expose together but read out at different speeds.  For a number of red exposures, the red length
+    // that makes the red arm finish with the blue one: n_blue × (t_blue + readout_blue) = n_red × (t_red + readout_red).
+    redFor(bn, bs, rn) {
+      const a = this.est && this.est.assumptions;
+      if (!a || !(bn > 0) || !(bs > 0) || !(rn > 0)) return null;
+      const s = Math.floor(bn * (bs + a.readout_blue_s) / rn - a.readout_red_s);
+      return s > 0 ? { n: rn, s } : null;
+    },
+    redHint(bn, bs, rn, rs) { const m = this.redFor(bn, bs, rn); return m && Math.abs(m.s - (rs || 0)) > 1 ? m : null; },      // nothing to suggest when it already matches
+    redWhy(bn, bs, rn) {
+      const a = this.est && this.est.assumptions, m = this.redFor(bn, bs, rn); if (!m) return "";
+      return `Blue: ${bn} × (${bs} + ${a.readout_blue_s} s readout) = ${Math.round(bn * (bs + a.readout_blue_s))} s. `
+        + `${rn} red exposure${rn === 1 ? "" : "s"} of ${m.s} s (+ ${a.readout_red_s} s readout each) end at the same time. Click to use; change the number of red exposures for other options.`;
+    },
     // step by step: an explicit list of stops at the pointing instead of a repeated block with a sky pattern
     stepMode() { return !!this.cur && Array.isArray(this.cur.params.steps); },
     toSteps() {

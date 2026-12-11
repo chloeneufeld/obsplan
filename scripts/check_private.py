@@ -34,6 +34,15 @@ def published_files() -> list[Path]:
                 and not any(part in SKIP_DIRS or part.endswith(".egg-info") for part in p.relative_to(ROOT).parts)]
 
 
+def tracked_but_ignored() -> list[str]:
+    try:
+        out = subprocess.run(["git", "ls-files", "--cached", "--ignored", "--exclude-standard", "-z"], cwd=ROOT,
+                             capture_output=True, check=True).stdout
+        return [f for f in out.decode().split("\0") if f]
+    except (OSError, subprocess.CalledProcessError):
+        return []
+
+
 def private_terms() -> list[str]:
     f = Path.home() / ".obsplan" / "private_terms.txt"
     if not f.exists():
@@ -63,6 +72,14 @@ def main() -> int:
         print("Not clean:")
         for x in problems:
             print("  " + x)
+        tracked = tracked_but_ignored()
+        if tracked:
+            print(f"\n{len(tracked)} of these files are in git although .gitignore lists them (they were added before the\n"
+                  "rule existed).  To take them out of git, leaving the files on your disk:\n\n"
+                  "    git rm -r -q --cached . && git add -A && git commit -m \"Stop tracking ignored files\"\n")
+        elif not (ROOT / ".gitignore").exists():
+            print("\nThere is no .gitignore in this folder, so git publishes everything in it.  Copy .gitignore from the\n"
+                  "download (it is a hidden file: use  cp -R observing-planner/. .  rather than dragging files in Finder).\n")
         return 1
     print(f"Clean: {len(files)} files, {len(terms)} private terms checked"
           + ("" if terms else " (none listed in ~/.obsplan/private_terms.txt)"))

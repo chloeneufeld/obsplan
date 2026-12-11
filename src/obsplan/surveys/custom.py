@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import shutil
 import warnings
 from pathlib import Path
 
@@ -17,7 +18,8 @@ import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS, FITSFixedWarning
 
-MAX_BYTES = 200 * 1024 * 1024
+EXTS = (".fits", ".fit", ".fts", ".fits.gz", ".fits.fz", ".fz")
+MAX_PLANES = 40                # a cube is shown as the median of at most this many planes, spread evenly
 
 
 def images_dir(data_dir: Path, target_id: int) -> Path:
@@ -26,101 +28,245 @@ def images_dir(data_dir: Path, target_id: int) -> Path:
 
 def safe_name(name: str) -> str:
     stem = re.sub(r"[^A-Za-z0-9._+-]+", "_", Path(str(name)).name).strip("._") or "image"
-    if not stem.lower().endswith((".fits", ".fit", ".fts", ".fits.gz")):
+    if not stem.lower().endswith(EXTS):
         stem += ".fits"
     return stem
 
 
-def load_2d(path) -> tuple[np.ndarray, WCS]:
-    """First HDU with a celestial WCS; cubes are collapsed (median) along the non-celestial axes."""
+def _sky_hdu(hl):
+    """The first HDU holding an image with a sky WCS: ``(hdu, celestial WCS, numpy axis of x, numpy axis of y)``.
+    Only headers are read."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", FITSFixedWarning)
-        with fits.open(path, memmap=False) as hl:
-            for h in hl:
-                if h.data is None or getattr(h.data, "ndim", 0) < 2:
-                    continue
-                try:
-                    w = WCS(h.header)
-                except Exception:
-                    continue
-                if not w.has_celestial:
-                    continue
-                data = np.asarray(h.data, dtype=float)
-                cel = w.celestial
-                if w.wcs.lng > w.wcs.lat:
-                    raise ValueError("Dec axis before RA axis is not supported; save the image with RA first")
-                if data.ndim > 2:
-                    # numpy axes are reversed w.r.t. WCS axes: collapse everything but the RA/Dec pair
-                    keep = {data.ndim - 1 - w.wcs.lng, data.ndim - 1 - w.wcs.lat}
-                    other = tuple(i for i in range(data.ndim) if i not in keep)
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("ignore", RuntimeWarning)
-                        data = np.nanmedian(data, axis=other)
-                return data, cel
+        for h in hl:
+            shape = getattr(h, "shape", None) or ()
+            if len(shape) < 2:
+                continue
+            try:
+                w = WCS(h.header)
+            except Exception:
+                continue
+            if not w.has_celestial:
+                continue
+            if w.wcs.lng > w.wcs.lat:
+                raise ValueError("Dec axis before RA axis is not supported; save the image with RA first")
+            nd = len(shape)
+            return h, w.celestial, nd - 1 - w.wcs.lng, nd - 1 - w.wcs.lat           # numpy axes run opposite to WCS axes
     raise ValueError("no image with a sky (celestial) WCS found in this file")
 
 
+def _open(path):
+    """Open without reading the pixels.  Scaling (BSCALE/BZERO/BLANK) is applied by :func:`_read` to the part
+    that is used; astropy cannot memory-map a file when it applies the scaling itself."""
+    return fits.open(path, memmap=True, do_not_scale_image_data=True)
+
+
+def _read(h, index):
+    """Part of an HDU's image without loading the rest.  A plain image is memory-mapped, so only the pixels asked
+    for are touched; a tile-compressed image is read with ``section``, which unpacks only the tiles needed."""
+    ways = [lambda: h.data[index], lambda: h.section[index]]
+    if isinstance(h, fits.CompImageHDU):
+        ways.reverse()
+    try:
+        raw = np.asarray(ways[0]())
+    except Exception:
+        raw = np.asarray(ways[1]())
+    out = raw.astype(np.float32)
+    hd = h.header
+    if raw.dtype.kind in "iu":
+        if hd.get("BLANK") is not None:
+            out[raw == hd["BLANK"]] = np.nan
+        if hd.get("BSCALE", 1) != 1 or hd.get("BZERO", 0) != 0:
+            out = out * np.float32(hd.get("BSCALE", 1)) + np.float32(hd.get("BZERO", 0))
+    return out
+
+
+def _plane(h, xax, yax, ys, xs):
+    """A 2-D sky image for the given y and x slices; a cube is collapsed to the median of a sample of planes."""
+    shape = h.shape
+    other = [i for i in range(len(shape)) if i not in (xax, yax)]
+
+    def at(pick):
+        idx = [0] * len(shape)
+        idx[yax], idx[xax] = ys, xs
+        for i, v in pick.items():
+            idx[i] = int(v)
+        return _read(h, tuple(idx))
+    if not other:
+        return at({})
+    long_ax = max(other, key=lambda i: shape[i])
+    mid = {i: shape[i] // 2 for i in other if i != long_ax}
+    picks = np.unique(np.linspace(0, shape[long_ax] - 1, min(shape[long_ax], MAX_PLANES)).astype(int))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return np.nanmedian(np.stack([at({**mid, long_ax: k}) for k in picks]), axis=0)
+
+
+def load_2d(path) -> tuple[np.ndarray, WCS]:
+    """The whole sky image of a file and its WCS (cubes collapsed).  For display use :func:`resample`, which
+    reads only what the view needs."""
+    with _open(path) as hl:
+        h, cel, xax, yax = _sky_hdu(hl)
+        return _plane(h, xax, yax, slice(None), slice(None)), cel
+
+
 def describe(path) -> dict:
-    data, w = load_2d(path)
-    ny, nx = data.shape
+    """Size, scale and center, from the header alone (fast for a file of any size)."""
+    path = Path(path)
+    with _open(path) as hl:
+        h, w, xax, yax = _sky_hdu(hl)
+        nx, ny = h.shape[xax], h.shape[yax]
     c = w.pixel_to_world(nx / 2 - 0.5, ny / 2 - 0.5)
     scale = float(np.sqrt(abs(np.linalg.det(w.pixel_scale_matrix))) * 3600)
-    st = Path(path).stat()
-    return dict(name=Path(path).name, nx=int(nx), ny=int(ny), pixscale_arcsec=round(scale, 4),
+    st = path.stat()
+    return dict(name=path.name, nx=int(nx), ny=int(ny), pixscale_arcsec=round(scale, 4),
                 center_ra=float(c.ra.deg), center_dec=float(c.dec.deg), bytes=st.st_size, modified=int(st.st_mtime))
 
 
-def save_upload(folder: Path, filename: str, raw: bytes) -> dict:
-    if len(raw) > MAX_BYTES:
-        raise ValueError("file larger than 200 MB")
+# ---------------------------------------------------------------- which images a target has
+# Two kinds: copies kept in the target's folder, and links to files that stay where they are (for large files).
+def _links(folder: Path) -> dict:
+    try:
+        return json.loads((folder / "links.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_links(folder: Path, links: dict):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "links.json").write_text(json.dumps(links, indent=1))
+
+
+def resolve(folder: Path, name: str) -> Path | None:
+    """The file behind an image name: a linked path, or the copy in the folder; ``None`` if there is no such image."""
+    name = safe_name(name)
+    link = _links(folder).get(name)
+    p = Path(link) if link else folder / name
+    return p if link or p.exists() else None
+
+
+def save_upload(folder: Path, filename: str, stream) -> dict:
+    """Copy an uploaded file into the folder.  ``stream`` is bytes or a file object; it is written in pieces, so
+    the size of the file does not matter for memory."""
     folder.mkdir(parents=True, exist_ok=True)
     dst = folder / safe_name(filename)
     tmp = dst.with_suffix(dst.suffix + ".part")
-    tmp.write_bytes(raw)
+    with open(tmp, "wb") as f:
+        if isinstance(stream, (bytes, bytearray)):
+            f.write(stream)
+        else:
+            shutil.copyfileobj(stream, f, 4 * 1024 * 1024)
     try:
-        info = describe(tmp)
+        describe(tmp)
     except Exception as e:
         tmp.unlink(missing_ok=True)
         raise ValueError(f"not a usable FITS image: {e}") from e
     tmp.replace(dst)
-    info["name"] = dst.name
-    return info
+    links = _links(folder)
+    if links.pop(dst.name, None) is not None:                  # a copy replaces a link of the same name
+        _save_links(folder, links)
+    return describe(dst)
+
+
+def link_file(folder: Path, path: str) -> dict:
+    """Use a FITS file where it is, without copying it."""
+    p = Path(str(path).strip().strip('"').strip("'")).expanduser()
+    if not p.is_absolute():
+        raise ValueError("give the full path of the file, starting with / or ~")
+    if not p.is_file():
+        raise ValueError(f"no file at {p}")
+    try:
+        info = describe(p)
+    except Exception as e:
+        raise ValueError(f"not a usable FITS image: {e}") from e
+    name, links, k = safe_name(p.name), _links(folder), 2
+    while (name in links and links[name] != str(p)) or (folder / name).exists():
+        name = safe_name(f"{p.name.split('.')[0]}_{k}{''.join(p.suffixes)}")
+        k += 1
+    links[name] = str(p)
+    _save_links(folder, links)
+    return dict(info, name=name, linked=True, path=str(p))
+
+
+def remove(folder: Path, name: str) -> bool:
+    """Forget an image.  A copy is deleted; a linked file is left alone."""
+    name = safe_name(name)
+    links = _links(folder)
+    if name in links:
+        del links[name]
+        _save_links(folder, links)
+        return True
+    p = folder / name
+    if p.exists():
+        p.unlink()
+        return True
+    return False
 
 
 def list_images(folder: Path) -> list[dict]:
-    if not folder.exists():
-        return []
     out = []
-    for p in sorted(folder.iterdir()):
-        if p.suffix.lower() in (".fits", ".fit", ".fts", ".gz") and not p.name.endswith(".part"):
-            try:
-                out.append(describe(p))
-            except Exception as e:
-                out.append(dict(name=p.name, error=str(e)))
+    if folder.exists():
+        for p in sorted(folder.iterdir()):
+            if p.name.lower().endswith(EXTS) and not p.name.endswith(".part"):
+                try:
+                    out.append(dict(describe(p), linked=False))
+                except Exception as e:
+                    out.append(dict(name=p.name, linked=False, error=str(e)))
+    for name, path in sorted(_links(folder).items()):
+        try:
+            out.append(dict(describe(path), name=name, linked=True, path=path))
+        except Exception as e:
+            out.append(dict(name=name, linked=True, path=path,
+                            error=f"not found at {path}" if not Path(path).exists() else str(e)))
     return out
 
 
-def reproject_to(data: np.ndarray, w_in: WCS, w_out: WCS, shape_out) -> np.ndarray:
-    """Bilinear resampling of ``data`` onto the pixel grid of ``w_out`` (NaN outside the input)."""
+# ---------------------------------------------------------------- resampling for display
+def _interp(sub: np.ndarray, sy, sx, shape_out) -> np.ndarray:
+    """Bilinear values of ``sub`` at fractional positions (sy, sx); NaN outside it and where it is blank."""
     from scipy.ndimage import map_coordinates
+    out = np.full(sx.shape, np.nan)
+    good = np.isfinite(sx) & np.isfinite(sy)
+    if sub.size and good.any():
+        d = np.where(np.isfinite(sub), sub, np.nan)
+        filled = np.nan_to_num(d, nan=np.nanmedian(d) if np.isfinite(d).any() else 0.0)
+        vals = map_coordinates(filled, [sy[good], sx[good]], order=1, mode="nearest")
+        inside = (sx[good] >= -0.5) & (sx[good] <= sub.shape[1] - 0.5) & (sy[good] >= -0.5) & (sy[good] <= sub.shape[0] - 0.5)
+        blank = map_coordinates(np.isnan(d).astype(float), [sy[good], sx[good]], order=0, mode="constant", cval=1.0) > 0.5
+        vals[~inside | blank] = np.nan
+        out[good] = vals
+    return out.reshape(shape_out)
+
+
+def _grid_in(w_in: WCS, w_out: WCS, shape_out):
     ny, nx = shape_out
     yy, xx = np.mgrid[0:ny, 0:nx]
-    sky = w_out.pixel_to_world(xx.ravel(), yy.ravel())
-    px, py = w_in.world_to_pixel(sky)
-    good = np.isfinite(px) & np.isfinite(py)
-    out = np.full(px.shape, np.nan)
-    d = np.where(np.isfinite(data), data, np.nan)
-    filled = np.nan_to_num(d, nan=np.nanmedian(d) if np.isfinite(d).any() else 0.0)
-    vals = map_coordinates(filled, [py[good], px[good]], order=1, mode="constant", cval=np.nan)
-    inside = (px[good] >= -0.5) & (px[good] <= data.shape[1] - 0.5) & (py[good] >= -0.5) & (py[good] <= data.shape[0] - 0.5)
-    vals[~inside] = np.nan
-    out[good] = vals
-    # keep the input's own blank pixels blank
-    nanmask = map_coordinates(np.isnan(d).astype(float), [py[good], px[good]], order=0, mode="constant", cval=1.0)
-    tmp = out[good]
-    tmp[nanmask > 0.5] = np.nan
-    out[good] = tmp
-    return out.reshape(ny, nx)
+    px, py = w_in.world_to_pixel(w_out.pixel_to_world(xx.ravel(), yy.ravel()))
+    return np.asarray(px, dtype=float), np.asarray(py, dtype=float)
+
+
+def reproject_to(data: np.ndarray, w_in: WCS, w_out: WCS, shape_out) -> np.ndarray:
+    """Bilinear resampling of an array onto the pixel grid of ``w_out`` (NaN outside the input)."""
+    px, py = _grid_in(w_in, w_out, shape_out)
+    return _interp(np.asarray(data, dtype=float), py, px, shape_out)
+
+
+def resample(path, w_out: WCS, shape_out) -> np.ndarray:
+    """A file's image on the grid of ``w_out``, reading only the part of the file the view covers.  When the view
+    is much coarser than the image, every n-th pixel is read, so a wide view of a very large image stays quick."""
+    with _open(path) as hl:
+        h, cel, xax, yax = _sky_hdu(hl)
+        nx_in, ny_in = h.shape[xax], h.shape[yax]
+        px, py = _grid_in(cel, w_out, shape_out)
+        ok = np.isfinite(px) & np.isfinite(py) & (px > -1) & (px < nx_in) & (py > -1) & (py < ny_in)
+        if not ok.any():
+            return np.full(shape_out, np.nan)
+        x0, x1 = max(int(np.floor(px[ok].min())) - 1, 0), min(int(np.ceil(px[ok].max())) + 2, nx_in)
+        y0, y1 = max(int(np.floor(py[ok].min())) - 1, 0), min(int(np.ceil(py[ok].max())) + 2, ny_in)
+        per_px = np.sqrt((x1 - x0) * (y1 - y0) / max(int(ok.sum()), 1))      # image pixels per pixel of the view
+        step = max(1, int(per_px / 2))
+        sub = _plane(h, xax, yax, slice(y0, y1, step), slice(x0, x1, step))
+    return _interp(sub, (py - y0) / step, (px - x0) / step, shape_out)
 
 
 def render_png(arr: np.ndarray, stretch="asinh", pmin=1.0, pmax=99.5, cmap="gray", opaque=True) -> bytes:
