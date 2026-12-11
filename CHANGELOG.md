@@ -5,6 +5,7 @@
 - **Step-by-step exposure presets.** A preset can list every stop at a pointing in order (for example Sky 1, Very short, Short, Medium, Deep 1, Sky 2, ...), each with its own blue and red exposures. The time of each step and the total are shown; the steps appear on the target's page, on Tonight and in the printed plan, and "Fill from plan" writes them into the observing log.
 - A science step can carry a dither (east and north, or along and across the slices). Tonight shows it converted to east and north for the pointing's angle.
 - Presets have an allowance per step (or per block) for saturation checks, guider settling and other small delays, and notes that show on Tonight and in the printed plan.
+- **Your own FITS images** on a target's page: add an image with a sky WCS from the image menu, and switch between it and the survey image with **Blink** or the B key while the pointings stay in place.
 - **Import DS9 regions** on a target's page: boxes and 4-corner polygons in fk5 become pointings (circles and points give a center only), with a preview on the image and a choice of setup for all of them.
 - A pointing's panel lists where it is scheduled, with a link to that block; scheduled pointings show the night in the list.
 - Fixed: a pointing that was only waiting in "To schedule" could not be deleted. Deleting one that is on a night now says where and removes its blocks after you confirm.

@@ -16,6 +16,7 @@ dependencies = [
   "astroquery>=0.4.7",
   "matplotlib>=3.7",
   "requests>=2.28",
+  "scipy>=1.10",           # resampling your own FITS images onto the display grid
   "truststore>=0.9",       # HTTPS uses your computer's certificates (university/VPN networks that re-sign traffic)
   "pyyaml>=6.0",
   "sqlalchemy>=2.0",

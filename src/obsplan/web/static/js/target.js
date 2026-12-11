@@ -14,6 +14,8 @@ function targetPage() {
     mode: "select", drag: null, hud: "", meas: [], measText: "", undoStack: [], redoStack: [],
     mos: { show: false, n_along: 3, n_across: 1, overlap: 2, pa: 0, preview: [] },
     ptEst: null, slLine: "",
+    // your own FITS images of this target; shown with the same overlay as a survey image
+    own: [], ownView: OP.pref("ownView", { stretch: "asinh", pmax: 99.5 }), otherImage: null,
     reg: { show: false, text: "", file: "", items: [], warnings: [], cfg: null, error: "", busy: false },
     // target-level setup
     newCfg: { show: false, slicer: "medium", name: "" },
@@ -24,7 +26,7 @@ function targetPage() {
     async init() {
       this.$watch("layers", (v) => OP.setPref("ptLayers", v), { deep: true });
       this.defn = await OP.instrument("kcwi");
-      OP.get("/api/surveys").then((s) => { this.surveys = s; if (!s.some((x) => x.key === this.survey)) this.survey = "auto"; });
+      OP.get("/api/surveys").then((s) => { this.surveys = s; if (!this.ownName() && !s.some((x) => x.key === this.survey)) this.survey = "auto"; });
       [this.targets, this.pts, this.configs, this.recipes] = await Promise.all([
         OP.get(`/api/runs/${OP.runId}/targets`), OP.get(`/api/runs/${OP.runId}/pointings`),
         OP.get(`/api/runs/${OP.runId}/configurations`), OP.get(`/api/runs/${OP.runId}/recipes`)]);
@@ -58,7 +60,11 @@ function targetPage() {
     closePointing() { this.selP = null; history.replaceState(null, "", location.pathname); },
 
     selectTarget(t) {
-      if (!this.selT || this.selT.id !== t.id) { this.selT = t; this.imgCenter = null; this.loadImage(); }
+      if (!this.selT || this.selT.id !== t.id) {
+        this.selT = t; this.imgCenter = null; this.own = []; this.otherImage = null;
+        if (this.ownName()) this.survey = OP.pref("survey", "auto");          // another target's image does not carry over
+        this.loadImage(); this.loadOwn();
+      }
       this.closePointing();
       Alpine.store("ctx").set({ target_id: t.id, pointing_id: null });
     },
@@ -330,16 +336,65 @@ function targetPage() {
       let [size, ps] = this.imgPreset.split("|");
       if (this.survey === "galex" && +ps < 1) { ps = 1.5; size = Math.round((+size * 0.262) / 1.5); }   // GALEX is ~5" resolution
       const c = this.imgCenter || { ra: t.ra, dec: t.dec };
-      const qs = `size=${size}&pixscale=${ps}&ra=${c.ra}&dec=${c.dec}&survey=${this.survey}`;
-      this.img = blank();
+      const grid = `size=${size}&pixscale=${ps}&ra=${c.ra}&dec=${c.dec}`, own = this.ownName();
+      // switching between images of the same field keeps the old one on screen until the new one is ready
+      const flip = this.img.wcs && this.img.tid === t.id && this.img.grid === grid;
+      if (!flip) this.img = blank();
       if (t.ra == null || t.dec == null) return;
-      const meta = await OP.get(`/api/targets/${t.id}/image.json?${qs}`);
+      let meta, url;
+      if (own) {
+        const f = this.own.find((x) => x.name === own), path = `/api/targets/${t.id}/fits/${encodeURIComponent(own)}`;
+        meta = await OP.get(`${path}.json?${grid}`);
+        url = `${path}.png?${grid}&stretch=${this.ownView.stretch}&pmax=${this.ownView.pmax}&v=${f ? f.modified : 0}`;
+      } else {
+        const qs = `${grid}&survey=${this.survey}`;
+        meta = await OP.get(`/api/targets/${t.id}/image.json?${qs}`);
+        url = `/api/targets/${t.id}/image.png?${qs}&q=${this.qval}`;
+      }
       if (gen !== this._gen || !this.selT || this.selT.id !== t.id) return;     // a newer request superseded this one
-      this.img = { wcs: meta.wcs, warnings: meta.warnings, prov: meta.provenance, url: `/api/targets/${t.id}/image.png?${qs}&q=${this.qval}` };
-      this.fit();
+      this.img = { wcs: meta.wcs, warnings: meta.warnings, prov: meta.provenance, url, tid: t.id, grid };
+      if (!flip) this.fit();
+    },
+    // ---- your own FITS images
+    ownName() { return this.survey.startsWith("own:") ? this.survey.slice(4) : null; },
+    surveyKey() { return this.ownName() ? OP.pref("survey", "auto") : this.survey; },        // for charts and the Legacy viewer
+    async loadOwn() {
+      const t = this.selT; if (!t) return;
+      const l = await OP.api("GET", `/api/targets/${t.id}/fits`, undefined, { quiet: true }).catch(() => []);
+      if (this.selT === t) this.own = l.filter((x) => !x.error);
+    },
+    async addOwn(ev) {
+      const files = [...ev.target.files]; ev.target.value = ""; if (!files.length) return;
+      let last = null;
+      for (const f of files) {
+        const fd = new FormData(); fd.append("file", f);
+        try { last = await OP.api("POST", `/api/targets/${this.selT.id}/fits`, fd); } catch (e) { /* the reason is shown as a message */ }
+      }
+      await this.loadOwn();
+      if (last) { this.showImage("own:" + last.name); OP.toast(`Added ${last.name}. B switches between it and the survey image.`, "ok", 6000); }
+    },
+    async removeOwn() {
+      const name = this.ownName(); if (!name) return;
+      if (!(await OP.confirm(`Remove ${name} from ${this.selT.name}? The copy in your data folder is deleted.`, { ok: "Remove", danger: true }))) return;
+      await OP.del(`/api/targets/${this.selT.id}/fits/${encodeURIComponent(name)}`);
+      this.otherImage = null; this.survey = OP.pref("survey", "auto"); await this.loadOwn(); this.loadImage();
+    },
+    setOwnView() { OP.setPref("ownView", this.ownView); this.loadImage(); },
+    showImage(key) {
+      if (key === this.survey) return;
+      this.otherImage = this.survey; this.survey = key;
+      if (!this.ownName()) OP.setPref("survey", key);
+      this.loadImage();
+    },
+    // switch between the two images last looked at: by default the first of your images and the survey image
+    blink() {
+      const other = this.otherImage && (this.otherImage.startsWith("own:") ? this.own.some((x) => "own:" + x.name === this.otherImage) : true)
+        ? this.otherImage : this.ownName() ? OP.pref("survey", "auto") : this.own.length ? "own:" + this.own[0].name : null;
+      if (other) this.showImage(other);
     },
     imgSource() {
       const p = this.img.prov; if (!p) return "";
+      if (p.layer === "own") return `${p.name} · ${p.pixscale_arcsec}″/px`;
       if (p.synthetic) return "no survey image";
       if (p.layer === "galex") return "GALEX FUV+NUV";
       if (p.layer === "sdss") return "SDSS gri";
@@ -349,9 +404,13 @@ function targetPage() {
       if (!this.selT) return "#";
       const c = this.selP || this.selT, pts = this.ptsOf(this.selT.id);
       const zoom = +this.imgPreset.split("|")[1] > 0.6 ? 14 : 15;
-      return OP.legacyUrl(c.ra, c.dec, { survey: this.survey, marks: pts.length ? pts.map((p) => [p.ra, p.dec]) : [[this.selT.ra, this.selT.dec]], zoom });
+      return OP.legacyUrl(c.ra, c.dec, { survey: this.surveyKey(), marks: pts.length ? pts.map((p) => [p.ra, p.dec]) : [[this.selT.ra, this.selT.dec]], zoom });
     },
-    setSurvey() { OP.setPref("survey", this.survey); this.loadImage(); },
+    pickImage(ev) {
+      const v = ev.target.value;
+      if (v === "add") { ev.target.value = this.survey; this.$refs.ownFile.click(); return; }
+      this.showImage(v);
+    },
     centerOnSelection() { if (this.selP) { this.imgCenter = { ra: this.selP.ra, dec: this.selP.dec }; this.loadImage(); } },
     fit() { const w = this.img.wcs; if (!w) return; this.vb = { x: 0, y: 0, w: w.nx, h: w.ny }; this.fitAspect(); },
     fitAspect() {
@@ -482,6 +541,7 @@ function targetPage() {
       if (k === "t") { e.preventDefault(); return this.openSw(); }
       if (k === "f") return this.fit();
       if (k === "m") return this.toggleMeasure();
+      if (k === "b") return this.blink();
       if (e.key === "Escape" && this.reg.show) return this.closeReg();
       if (e.key === "Escape" && !this.sw.open) { if (this.mos.show) { this.mos.show = false; this.mos.preview = []; } else if (this.selP) this.closePointing(); return; }
       if (!this.selP) return;

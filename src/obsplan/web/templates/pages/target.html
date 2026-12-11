@@ -90,7 +90,7 @@
           <span class="grow"></span>
           <button class="sm" @click="queueT()" x-show="sciFields().length" title="Put this target's pointings on the schedule's To schedule list">Add to schedule</button></div>
         <div class="row small" style="margin-top:8px">
-          <a :href="`/api/targets/${selT.id}/chart.png?survey=${survey}`" target="_blank" title="Finding chart with every pointing of this target">Finding chart ↗</a>
+          <a :href="`/api/targets/${selT.id}/chart.png?survey=${surveyKey()}`" target="_blank" title="Finding chart with every pointing of this target">Finding chart ↗</a>
           <a :href="legacyLink()" target="_blank" rel="noopener" title="This field in the Legacy Survey viewer, with the pointing centers marked">Legacy viewer ↗</a>
           <a href="#" @click.prevent="openReg()" title="Add pointings from a DS9 region file">Import DS9 regions…</a></div>
       </section>
@@ -166,9 +166,15 @@
   <div class="center">
     <div class="toolbar">
       <button class="sm ghost" @click="showL=!showL; $nextTick(() => fitAspect())" :title="showL ? 'Hide the target panel' : 'Show the target panel'">◧</button>
-      <select x-model="survey" @change="setSurvey()" title="Survey image. Legacy (newest) uses DR11 where it covers the field, then DR10, then DR9." style="max-width:170px">
+      <select :value="survey" @change="pickImage($event)" title="The image behind the pointings: a survey, or your own FITS image of this target. Legacy (newest) uses DR11 where it covers the field, then DR10, then DR9." style="max-width:170px">
         <template x-for="sv in surveys" :key="sv.key"><option :value="sv.key" x-text="sv.label" :selected="sv.key===survey"></option></template>
+        <optgroup label="Your images" x-show="own.length">
+          <template x-for="f in own" :key="f.name"><option :value="'own:' + f.name" x-text="f.name" :selected="'own:' + f.name === survey"></option></template>
+        </optgroup>
+        <option value="add">+ Add a FITS image…</option>
       </select>
+      <input type="file" x-ref="ownFile" accept=".fits,.fit,.fts,.gz" multiple hidden @change="addOwn($event)">
+      <button class="sm" x-show="own.length" @click="blink()" title="Switch between your image and the survey image; the pointings stay in place (B)">Blink</button>
       <select x-model="imgPreset" @change="loadImage()" title="Field of view">
         <option value="575|0.262">2.5′</option><option value="1000|0.262">4.4′</option>
         <option value="1000|0.524">8.7′</option><option value="1400|1.048">24′</option><option value="1000|2.62">44′</option>
@@ -182,7 +188,12 @@
           <label class="inline"><input type="checkbox" x-model="layers.labels">Pointing labels</label>
           <label class="inline"><input type="checkbox" x-model="layers.slices">Slices</label>
           <label class="inline"><input type="checkbox" x-model="layers.others">Other targets' pointings</label>
-          <label class="inline" x-show="survey!=='galex'">Stretch <input type="range" min="4" max="60" x-model.number="qval" @change="loadImage()"></label>
+          <label class="inline" x-show="survey!=='galex' && !ownName()">Stretch <input type="range" min="4" max="60" x-model.number="qval" @change="loadImage()"></label>
+          <template x-if="ownName()"><div style="display:grid;gap:6px">
+            <label class="inline">Scale <select x-model="ownView.stretch" @change="setOwnView()"><option value="asinh">asinh</option><option value="log">log</option><option value="sqrt">square root</option><option value="linear">linear</option></select></label>
+            <label class="inline" title="Pixels brighter than this percentile are shown white">White at <input type="range" min="90" max="100" step="0.1" x-model.number="ownView.pmax" @change="setOwnView()"><span class="faint small" x-text="ownView.pmax + '%'"></span></label>
+            <button class="sm danger" @click="removeOwn()">Remove this image</button>
+          </div></template>
         </div></details>
       <span class="grow"></span>
       <details class="pop" x-data @click.outside="$el.open = false"><summary class="btn sm" title="Mouse and keyboard">?</summary>
@@ -193,7 +204,7 @@
           <span><kbd>←↑↓→</kbd></span><span>nudge 0.5″ (Shift: 5″)</span>
           <span><kbd>[</kbd> <kbd>]</kbd></span><span>rotate 1° (Shift: 15°)</span>
           <span><kbd>D</kbd></span><span>duplicate the pointing</span>
-          <span><kbd>F</kbd> <kbd>M</kbd></span><span>fit · measure</span>
+          <span><kbd>F</kbd> <kbd>M</kbd> <kbd>B</kbd></span><span>fit · measure · blink images</span>
           <span><kbd>T</kbd> <kbd>N</kbd> <kbd>P</kbd></span><span>switch · next · previous target</span>
           <span><kbd>Esc</kbd></span><span>close the pointing</span>
         </div></details>

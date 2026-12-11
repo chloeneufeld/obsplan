@@ -27,7 +27,7 @@ This opens a browser window. The first time you run it, it will ask where to kee
 1. **Overview**: add your observing nights.
 2. **Instrument setups**: make your instrument setups and exposure presets, and pick flux standards.
 3. **Targets**: import a catalog or a Keck starlist, or add targets by name (with the NED name resolver), and check visibility.
-4. **Individual target page**: place a target's pointings on the image and choose its setup and exposures.
+4. **Individual target page**: place a target's pointings on the image (a survey image or your own FITS image) and choose its setup and exposures.
 5. **Schedule**: put pointings and standards on each night.
 6. **Export run**: download starlists, finding charts, and a printable plan for each night.
 

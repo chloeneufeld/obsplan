@@ -252,6 +252,10 @@ def create_app(db_path: str | None = None) -> FastAPI:
         name = body.pop("name")
         return proj.add_target(rid, name, **body)
 
+    @app.get("/api/targets/{tid}")
+    def get_target(tid: int):
+        return proj.get_target(tid)
+
     @app.patch("/api/targets/{tid}")
     def patch_target(tid: int, body: dict = Body(...)):
         return proj.update_target(tid, body.pop("revision", None), **body)
@@ -445,6 +449,73 @@ def create_app(db_path: str | None = None) -> FastAPI:
         c = _cutout_for(tid, size, pixscale, ra, dec, survey)
         return Response(save_png(rgb_image(c, q=q)), media_type="image/png",
                         headers={"Cache-Control": "max-age=3600"})
+
+    # ------------------------------------------------------------ your own FITS images
+    def _img_dir(tid):
+        from ..surveys.custom import images_dir
+        proj.get_target(tid)
+        return images_dir(proj.path.parent, tid)
+
+    def _own_grid(tid, size, pixscale, ra, dec):
+        """The north-up grid an uploaded image is shown on.  Built locally, so it never waits for a survey server."""
+        from ..surveys.legacy import blank_cutout
+        t = proj.get_target(tid)
+        return blank_cutout(ra if ra is not None else t["ra"], dec if dec is not None else t["dec"], size=size, pixscale=pixscale)
+
+    @app.get("/api/targets/{tid}/fits")
+    def list_fits(tid: int):
+        from ..surveys.custom import list_images
+        return list_images(_img_dir(tid))
+
+    @app.post("/api/targets/{tid}/fits")
+    async def upload_fits(tid: int, file: UploadFile = File(...)):
+        from ..surveys.custom import save_upload, MAX_BYTES
+        raw = await file.read(MAX_BYTES + 1)
+        try:
+            return save_upload(_img_dir(tid), file.filename or "image.fits", raw)
+        except ValueError as e:
+            return err(422, "invalid", str(e))
+
+    @app.delete("/api/targets/{tid}/fits/{name}")
+    def delete_fits(tid: int, name: str):
+        from ..surveys.custom import safe_name
+        p = _img_dir(tid) / safe_name(name)
+        if not p.exists():
+            raise NotFound(name)
+        p.unlink()
+        return dict(ok=True)
+
+    @app.get("/api/targets/{tid}/fits/{name}.json")
+    def fits_meta(tid: int, name: str, size: int = 575, pixscale: float = 0.262, ra: float | None = None, dec: float | None = None):
+        """The grid the image is shown on (same shape as image.json), and whether the image covers that field."""
+        from ..surveys.custom import describe, safe_name
+        p = _img_dir(tid) / safe_name(name)
+        if not p.exists():
+            raise NotFound(name)
+        c = _own_grid(tid, size, pixscale, ra, dec)
+        info = describe(p)
+        from ..astronomy.coords import parse_coord, separation_arcsec
+        sep = separation_arcsec(parse_coord(c.request["ra"], c.request["dec"]), parse_coord(info["center_ra"], info["center_dec"]))
+        half = 0.5 * info["pixscale_arcsec"] * (info["nx"] ** 2 + info["ny"] ** 2) ** 0.5 + 0.71 * size * pixscale
+        warn = [f"{info['name']} does not cover this field (its center is {sep / 60:.1f}′ away)"] if sep > half else []
+        return dict(wcs=c.wcs_dict(), provenance=dict(layer="own", name=info["name"], pixscale_arcsec=info["pixscale_arcsec"],
+                                                      synthetic=False), warnings=warn)
+
+    @app.get("/api/targets/{tid}/fits/{name}.png")
+    def fits_png(tid: int, name: str, size: int = 575, pixscale: float = 0.262, ra: float | None = None,
+                 dec: float | None = None, stretch: str = "asinh", pmin: float = 1.0, pmax: float = 99.5, cmap: str = "gray",
+                 v: str | None = None):
+        """The uploaded image resampled onto the grid of fits/{name}.json.  ``v`` (the file's modification time)
+        makes the address change when the file does, so the browser can keep the picture."""
+        from ..surveys.custom import load_2d, reproject_to, render_png, safe_name
+        p = _img_dir(tid) / safe_name(name)
+        if not p.exists():
+            raise NotFound(name)
+        c = _own_grid(tid, size, pixscale, ra, dec)
+        data, w = load_2d(p)
+        arr = reproject_to(data, w, c.wcs, c.shape)
+        return Response(render_png(arr, stretch, pmin, pmax, cmap), media_type="image/png",
+                        headers={"Cache-Control": "max-age=3600" if v else "no-cache"})
 
     # ------------------------------------------------------------ configurations / standards
     @app.get("/api/runs/{rid}/configurations")
