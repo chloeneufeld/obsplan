@@ -1,0 +1,6 @@
+<div class="subtabs">
+  <a href="/runs/{{ run.id }}/schedule" class="{{ 'active' if page == 'schedule' }}">Plan</a>
+  <a href="/runs/{{ run.id }}/tonight" class="{{ 'active' if page == 'tonight' }}">Tonight</a>
+  <span class="spacer"></span>
+  <a x-data :href="`/runs/{{ run.id }}/print?night=${$store.ctx.night_id || ''}`" target="_blank">Print night plan ↗</a>
+</div>

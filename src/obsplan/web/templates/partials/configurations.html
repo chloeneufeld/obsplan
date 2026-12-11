@@ -1,0 +1,109 @@
+<div x-data="configPage()" x-cloak x-show="['configs','compare','standards'].includes($store.inst.tab)">
+
+
+  <div class="cols" style="grid-template-columns: 230px minmax(0, 1fr); align-items:start">
+    <div class="card" style="padding:8px">
+      <button class="sm" style="width:100%;justify-content:center;margin-bottom:6px" @click="newPreset()">+ New setup</button>
+      <template x-for="c in configs" :key="c.id">
+        <div class="tree"><div class="t" :class="cur && cur.id===c.id && 'on'" @click="pick(c)">
+          <span style="flex:1" x-text="c.name"></span><span class="pill ok" x-show="c.is_default">default</span>
+          <span class="pill err" x-show="!c.validation.ok">invalid</span></div></div>
+      </template>
+    </div>
+
+    <div>
+      <!-- editor + explorer -->
+      <div x-show="tab==='edit'">
+        <template x-if="draft"><div class="card">
+          <div class="row"><input x-model="draft.name" style="font-weight:600;width:260px" @input="dirty=true">
+            <span class="pill warn" x-show="dirty">unsaved</span><span class="grow"></span>
+            <button class="sm" @click="$store.inst.go('compare'); compare()" title="line coverage of every setup side by side">Compare setups</button>
+            <button class="sm" @click="setDefault()" :disabled="!cur || cur.is_default">Make default</button>
+            <button class="sm danger" @click="removePreset()" :disabled="!cur || configs.length < 2" title="pointings and planned blocks move to another setup">Delete</button>
+            <button class="sm" @click="saveAsNew()">Save as new setup</button>
+            <button class="sm primary" @click="saveRevision()" :disabled="!dirty || !cur">Save changes</button></div>
+          <div class="grid4" style="margin-top:10px" @change="dirty=true; refresh()">
+            <label class="f">Slicer<select x-model="p.slicer"><template x-for="(s,k) in defn.slicers"><option :value="k" x-text="s.label + ` (${s.across_arcsec}″×${defn.geometry.slice_length_arcsec}″)`" :selected="k===p.slicer"></option></template></select></label>
+            <label class="f">Binning<select x-model="p.binning"><template x-for="b in defn.binning"><option x-text="b" :selected="b===p.binning"></option></template></select></label>
+            <label class="f">Blue grating<select x-model="p.blue_grating"><option value="">(none)</option><template x-for="(g,k) in defn.blue_gratings"><option :value="k" x-text="k" :selected="k===p.blue_grating"></option></template></select></label>
+            <label class="f">Blue central λ (Å)<input type="number" step="10" x-model.number="p.blue_cwave" :disabled="!p.blue_grating"></label>
+            <label class="f" title="grating peak wavelength, for the observing log (PwaveB). Blank: from the grating — BL is 300 Å below the central wavelength">Blue pwave (Å)<input type="number" step="10" :value="p.blue_pwave ?? ''" @change="p.blue_pwave = $event.target.value === '' ? null : +$event.target.value" :disabled="!p.blue_grating"
+              :placeholder="p.blue_grating==='BL' && p.blue_cwave ? `${p.blue_cwave - 300} (auto)` : 'optional'"></label>
+            <label class="f">Red grating<select x-model="p.red_grating"><option value="">(none)</option><template x-for="(g,k) in defn.red_gratings"><option :value="k" x-text="k" :selected="k===p.red_grating"></option></template></select></label>
+            <label class="f">Red central λ (Å)<input type="number" step="10" x-model.number="p.red_cwave" :disabled="!p.red_grating"></label>
+            <label class="f" title="grating peak wavelength, for the observing log (PwaveR)">Red pwave (Å)<input type="number" step="10" :value="p.red_pwave ?? ''" @change="p.red_pwave = $event.target.value === '' ? null : +$event.target.value" :disabled="!p.red_grating" placeholder="optional"></label>
+            <label class="f" title="Keck's readout times per exposure">Blue readout<select x-model="p.blue_readout"><template x-for="(m,k) in (defn.overheads && defn.overheads.blue_readout_modes) || {}"><option :value="k" :selected="k===(p.blue_readout||'dual_slow')" x-text="`${m.label.replace(' amp,', '')} · ${m.s[0]} s`"></option></template></select></label>
+            <label class="inline" style="margin-top:22px;display:flex;gap:6px;align-items:center;justify-self:start"><input type="checkbox" x-model="p.nas"> nod &amp; shuffle</label>
+          </div>
+          <div style="margin-top:8px"><template x-for="m in (cov && cov.validation.messages) || []"><div class="msg" :class="m.level"><span class="ic" x-text="m.level==='error'?'✕':m.level==='warning'?'!':'i'"></span><span x-text="m.text"></span></div></template></div>
+        </div></template>
+
+        <div class="card">
+          <div class="row">
+            <h2 style="margin:0">Spectral coverage</h2><span class="grow"></span>
+            <select x-model="zTarget" @change="useTarget()"><option value="">Redshift from target…</option><template x-for="t in targets.filter(t=>t.redshift!=null)"><option :value="t.id" x-text="`${t.name} (cz ${Math.round(t.velocity_kms||t.redshift*299792)})`"></option></template></select>
+            <label class="inline">z <input type="number" step="0.0005" x-model.number="z" @change="refresh()" style="width:90px"></label>
+            <label class="inline">± <input type="number" step="50" x-model.number="dv" @change="refresh()" style="width:64px"> km/s</label>
+          </div>
+          <input type="range" min="0" max="0.1" step="0.0005" x-model.number="z" @input="refresh()" style="width:100%;margin-top:6px">
+          <div id="specplot" style="height:260px;margin-top:6px"></div>
+          <div class="grid4" style="margin-top:6px">
+            <template x-for="(r,arm) in (cov && cov.resolution) || {}"><div class="stat" style="padding:8px 12px">
+              <div class="small muted" x-text="`${arm} · ${r.grating}`"></div>
+              <div><b x-text="cov.bands[arm] ? `${Math.round(cov.bands[arm][0])}–${Math.round(cov.bands[arm][1])} Å` : '—'"></b></div>
+              <div class="small" x-text="`R ${r.lower_limit ? '>' : '≈'}${r.resolving_power} · Δv ${r.velocity_resolution_kms} km/s · ${r.dispersion_A_per_pix.toFixed(3)} Å/px`"></div>
+              <div class="small warn" x-show="!r.verified">lab / unverified values</div></div></template>
+          </div>
+          <div class="row small" style="margin-top:10px;gap:6px"><span class="muted">Lines:</span>
+            <template x-for="l in allLines"><label class="inline small" style="margin-right:4px"><input type="checkbox" :value="l.key" x-model="lineSel" @change="refresh()"><span x-text="l.label"></span></label></template></div>
+          <table class="t" style="margin-top:8px"><thead><tr><th>Line</th><th class="num">Rest (Å)</th><th class="num">Observed (Å)</th><th class="num">range ± dv</th><th>Coverage</th></tr></thead>
+            <tbody><template x-for="l in (cov && cov.lines) || []"><tr><td x-text="l.label"></td><td class="num" x-text="l.rest.toFixed(2)"></td><td class="num" x-text="l.observed.toFixed(1)"></td>
+              <td class="num small muted" x-text="`${l.observed_min.toFixed(0)}–${l.observed_max.toFixed(0)}`"></td>
+              <td :class="{covered:'ok',edge:'warn',partial:'warn',outside:'faint'}[l.status]" x-text="l.status==='covered' ? l.arm : l.status==='outside' ? 'outside' : `${l.arm} (${l.status})`"></td></tr></template></tbody></table>
+          <div class="small faint" style="margin-top:6px" x-text="cov && cov.model_note"></div>
+        </div>
+      </div>
+
+      <!-- compare -->
+      <div x-show="tab==='compare'" class="card">
+        <div class="row"><button class="sm ghost" @click="$store.inst.go('configs')">← Back</button><span class="muted">Line coverage at z =</span><input type="number" step="0.0005" x-model.number="z" @change="compare()" style="width:90px"><span class="muted small">(pick a target on the first tab to set z)</span></div>
+        <div class="scroll"><table class="t" style="margin-top:8px"><thead><tr><th>Setup</th><th>Slicer</th><th>Blue</th><th>Red</th><th>R blue / red</th>
+          <template x-for="l in lineSel"><th x-text="(allLines.find(x=>x.key===l)||{}).label"></th></template></tr></thead>
+          <tbody><template x-for="row in cmp" :key="row.id"><tr><td x-text="row.name"></td><td x-text="row.cov.config.slicer"></td>
+            <td class="small" x-text="row.cov.bands.blue ? `${row.cov.config.blue_grating} ${Math.round(row.cov.bands.blue[0])}–${Math.round(row.cov.bands.blue[1])}` : '—'"></td>
+            <td class="small" x-text="row.cov.bands.red ? `${row.cov.config.red_grating} ${Math.round(row.cov.bands.red[0])}–${Math.round(row.cov.bands.red[1])}` : '—'"></td>
+            <td class="small" x-text="['blue','red'].map(a=>row.cov.resolution[a] ? row.cov.resolution[a].resolving_power : '—').join(' / ')"></td>
+            <template x-for="l in row.cov.lines"><td :class="{covered:'ok',edge:'warn',partial:'warn',outside:'faint'}[l.status]" x-text="l.status==='covered' ? '✓ '+l.arm : l.status==='outside' ? '—' : '! '+l.status"></td></template></tr></template></tbody></table></div>
+      </div>
+
+      <!-- standards -->
+      <div x-show="tab==='standards'" class="card" style="min-width:0; overflow-x:auto">
+        <div class="row">
+          <span class="muted">For <b x-text="draft && draft.name"></b> on</span>
+          <select x-model="stdNight" @change="loadStd()"><option value="">(no date — sampling only)</option><template x-for="n in run.nights"><option :value="n.date" x-text="n.date"></option></template></select>
+          <label class="inline">max airmass <input type="number" step="0.1" x-model.number="stdAm" @change="loadStd()" style="width:60px"></label>
+          <label class="inline"><input type="checkbox" x-model="stdAll" @change="loadStd()"> include unusable</label>
+          <span class="seg" x-show="stdNight"><template x-for="[k,l] in [['','whole night'],['start','start'],['middle','middle'],['end','end']]">
+            <button :class="stdPhase===k && 'on'" @click="stdPhase=k; loadStd()" x-text="l"></button></template></span>
+          <span class="grow"></span><span class="muted small" x-text="std.length + ' stars'"></span>
+        </div>
+        <div class="small muted" style="margin:8px 0">The DRP calibrates against its own reference spectra. A star is good when its spectrum has at least 20 reference points in each band of this setup, sparse with 5 to 19. Use the listed name as OBJECT so the DRP recognizes it.</div>
+        <div class="stdlook-inline" x-show="stdPick" @keydown.escape.window="closeStd()">
+          <div class="row" style="margin-bottom:4px"><b x-text="stdPick ? `Quick look: ${stdPick}` : ''"></b>
+            <button class="sm" @click="closeStd()" title="close the quick look (Esc)">✕ Close</button></div>
+          <div x-html="stdLookHtml"></div></div>
+        <div class="scroll" style="max-height:520px"><table class="t"><thead><tr><th>Star</th><th>Status</th><th>Points in band</th><th class="num">Ref. Δλ</th><th class="num">V</th><th>Type</th><th class="num">Usable h</th><th class="num" :class="stdPhase==='start' && 'hl'" title="airmass at evening twilight">Start</th><th class="num" :class="stdPhase==='middle' && 'hl'" title="airmass in the middle of the night">Mid</th><th class="num" :class="stdPhase==='end' && 'hl'" title="airmass at morning twilight">End</th><th>Highest at (<span x-text="OP.tzLabel()"></span>)</th><th></th></tr></thead>
+          <tbody><template x-for="s in std" :key="s.name"><tr :class="stdPick===s.name && 'sel'" @click="pickStd(s)">
+            <td style="white-space:nowrap"><b x-text="s.name"></b> <button class="sm" @click.stop="pickStd(s, true)" :class="stdPick===s.name && 'on'" :title="stdPick===s.name ? 'close the quick look' : 'see the DRP reference spectrum and how its samples cover this setup'" x-text="stdPick===s.name ? '✕ Close look' : 'Quick look'"></button></td><td><span class="pill" :class="{good:'ok',sparse:'warn',unusable:'err'}[s.status]" x-text="s.status"></span></td>
+            <td class="small" x-text="Object.entries(s.arms).map(([a,x])=>`${a} ${x.n_points}${x.spans_band?'':' (partial)'}`).join(' · ')"></td>
+            <td class="num" x-text="OP.fmtNum(s.median_dw_A,1)"></td><td class="num" x-text="OP.fmtNum(s.vmag,1)"></td><td class="small" x-text="s.sptype"></td>
+            <td class="num" x-text="s.usable_hours!=null ? s.usable_hours.toFixed(1) : '—'"></td>
+            <td class="num" :class="amClass(s.phase_airmass && s.phase_airmass.start)" x-text="amText(s.phase_airmass && s.phase_airmass.start)"></td>
+          <td class="num" :class="amClass(s.phase_airmass && s.phase_airmass.middle)" x-text="amText(s.phase_airmass && s.phase_airmass.middle)"></td>
+          <td class="num" :class="amClass(s.phase_airmass && s.phase_airmass.end)" x-text="amText(s.phase_airmass && s.phase_airmass.end)"></td><td x-text="OP.t(s.transit_utc)"></td>
+            <td style="white-space:nowrap"><a class="small" target="_blank" rel="noopener" @click.stop :href="OP.legacyUrl(s.ra, s.dec, [[s.ra, s.dec]], 15)" title="open in the Legacy Survey viewer">Legacy ↗</a>
+              <button class="sm" @click.stop="schedStd(s)" x-show="stdNight">+ to night</button></td></tr></template></tbody></table></div>
+      </div>
+    </div>
+  </div>
+</div>

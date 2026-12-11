@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% block content %}
+<div x-data="targetsPage()" x-cloak @keydown.window="key($event)">
+  <div class="page-head">
+    <div><h1>Targets</h1><div class="sub" x-text="`${sci().length} targets · ${OP.runNights.length} observing night${OP.runNights.length===1?'':'s'}`"></div></div>
+    <div class="actions">
+      <button @click="imp.show=true; imp.mode='catalog'">Import catalog</button>
+      <button @click="imp.show=true; imp.mode='starlist'">Import starlist</button>
+      <button class="primary" @click="openAdd()">+ Add target</button>
+    </div>
+  </div>
+  <div class="card tvis" x-data="Object.assign(visPage(), {open: OP.pref('tvisOpen', true)})" style="margin-bottom:14px">
+    <div class="row" style="gap:12px;flex-wrap:wrap">
+      <h3 style="margin:0">Visibility</h3>
+      <span class="small faint" x-text="listNote()"></span><span class="small faint" x-show="open">· click a curve to highlight the target, its name to open it</span>
+      <span class="grow"></span>
+      <template x-if="open"><span class="row" style="gap:12px;flex-wrap:wrap">
+        <label class="inline small">Max airmass <input type="number" step="0.1" min="1" max="3" x-model.number="maxAm" @change="load()" style="width:60px"></label>
+        <label class="inline small">Moon ≥ <input type="number" x-model.number="moonSep" @change="load()" style="width:52px">°</label>
+        <label class="inline small">Twilight <select x-model="twilight" @change="load()"><option value="nautical">12°</option><option value="astronomical">18°</option><option value="civil">6°</option><option value="sunset">sunset–sunrise</option></select></label>
+        <label class="inline small"><input type="checkbox" x-model="showStd" @change="load()"> flux standards</label>
+      </span></template>
+      <button class="sm" @click="open = !open; OP.setPref('tvisOpen', open); open && $nextTick(() => plot())" x-text="open ? 'Hide plot' : 'Show plot'"></button>
+    </div>
+    <div x-show="open" style="margin-top:8px">
+      <div class="small muted" x-show="v.night" x-text="nightLine()" style="margin-bottom:6px"></div>
+{% with embedded=true %}{% include "partials/visibility_body.html" %}{% endwith %}
+    </div>
+  </div>
+  <div class="row" style="margin-bottom:10px">
+    <input type="search" placeholder="Search targets…" x-model="q" style="width:300px">
+    <select x-model="group"><option value="">All groups</option><template x-for="g in groups"><option x-text="g"></option></template></select>
+    <select x-model="kind"><option value="science">Science</option><option value="">All kinds</option><option value="standard">Standards</option><option value="sky">Sky</option></select>
+    <span class="grow"></span>
+    <template x-if="checked.length"><span class="row">
+      <span class="muted small" x-text="`${checked.length} selected`"></span>
+      <button class="sm" @click="bulk.show=true">Edit selected</button>
+      <button class="sm" @click="resolveChecked()" title="look up coordinates, velocity and distance in NED">Look up in NED</button>
+      <button class="sm" @click="queueTargets(checked)">Add to schedule</button>
+    </span></template>
+    <details class="pop" x-data @click.outside="$el.open = false"><summary class="btn sm">Columns</summary>
+      <div class="pop-menu"><template x-for="c in optCols()"><label class="inline small"><input type="checkbox" :checked="shown.includes(c.k)" @change="toggleCol(c.k)"><span x-text="c.l"></span></label></template></div></details>
+  </div>
+  <div>
+    <div class="card" style="padding:0">
+      <div class="scroll" style="max-height: calc(100vh - 250px)">
+      <table class="t sheet">
+        <thead><tr>
+          <th style="width:24px"><input type="checkbox" @change="checked = $event.target.checked ? rows().map(r=>r.id) : []" title="Select all"></th>
+          <th style="width:30px"><button class="eyebtn" :class="allShown() || 'off'" @click="setAllPlot(!allShown())" :title="allShown() ? 'hide all listed targets from the plot' : 'show all listed targets on the plot'"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 20L20 4"/></svg></button></th>
+          <th class="sort" @click="sortBy('name')" x-text="'Target' + arrow('name')"></th>
+          <th class="sort" style="width:84px" @click="sortBy('priority')" x-text="'Priority' + arrow('priority')"></th>
+          <th class="sort" style="width:150px" @click="sortBy('group')" x-text="'Group' + arrow('group')"></th>
+          <th class="sort num" style="width:56px" @click="sortBy('n_pointings')" x-text="'Pointings' + arrow('n_pointings')" title="science pointings placed (sky pointings not counted)"></th>
+          <th>Setup</th><th>Exposures</th>
+          <th class="sort num" style="width:76px" @click="sortBy('planned')" x-text="'Planned' + arrow('planned')" title="time on sky for its pointings: exposures × blocks, overheads included"></th>
+          <th x-show="ov && ov.nights.length" title="hours each target is up on each run night, under its max airmass (click a night to sort)"><span class="upcells">
+            <template x-for="(n,i) in (ov ? ov.nights : [])"><span class="vhead sort" :style="`width:${stripW()}px`" @click="sortBy('up:' + i)" :title="`Night ${i+1} · ${n.date}: click to sort by hours up`" x-text="nightLabel(n, i) + arrow('up:' + i)"></span></template></span>
+            <span class="faint small" x-show="ovBusy">…</span></th>
+          <template x-for="c in optCols().filter(c => shown.includes(c.k))"><th class="sort num" @click="sortBy(c.k)" x-text="c.l + arrow(c.k)"></th></template>
+          <th>Notes</th>
+        </tr></thead>
+        <tbody>
+          <template x-for="(t, i) in rows()" :key="t.id">
+            <tr class="rowlink" :data-tid="t.id" :class="sel && sel.id===t.id && 'sel'" @click="open(t)">
+              <td @click.stop><input type="checkbox" :value="t.id" x-model.number="checked" title="Select"></td>
+              <td @click.stop><button class="eyebtn" :class="isShown(t) || 'off'" @click="togglePlot(t)" :title="isShown(t) ? 'shown on the plot: click to hide' : 'hidden from the plot: click to show'"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 20L20 4"/></svg></button></td>
+              <td><div class="row" style="gap:6px"><span class="dot" :style="`background:${OP.color(t.color)}`"></span><a :href="`/runs/${OP.runId}/targets/${t.id}`" @click.stop><b x-text="t.name"></b></a>
+                  <span class="pill small" x-show="t.kind!=='science'" x-text="t.kind"></span></div>
+                <div class="mono faint small" x-text="t.ra!=null ? `${OP.fmtRA(t.ra,0)} ${OP.fmtDec(t.dec,0)}` : 'no coordinates'"></div></td>
+              <td @click.stop><select class="cell" :data-row="i" data-col="p" :value="t.priority" @change="quick(t, 'priority', +$event.target.value)" @keydown.enter.prevent="down($event)">
+                <template x-for="p in [1,2,3,4,5]"><option :value="p" x-text="p" :selected="p===t.priority"></option></template></select></td>
+              <td @click.stop><input class="cell" list="groups" :data-row="i" data-col="g" :value="t.group || ''" placeholder="—"
+                  @change="quick(t, 'group', $event.target.value.trim() || null)" @keydown.enter.prevent="$event.target.blur(); down($event)"></td>
+              <td class="num"><a :href="`/runs/${OP.runId}/targets/${t.id}`" @click.stop x-text="(ovOf(t) ? ovOf(t).n_fields : t.n_pointings) || '—'"></a></td>
+              <td class="small" x-text="setupOf(t)"></td>
+              <td class="small muted" x-text="expoOf(t)"></td>
+              <td class="num small" x-text="ovOf(t) && ovOf(t).planned_s ? OP.fmtDur(ovOf(t).planned_s) : ''"></td>
+              <td x-show="ov && ov.nights.length"><span class="upcells"><template x-for="(n,j) in ((ovOf(t)||{}).nights || [])">
+                <span class="vcell" :title="OP.upTitle(ov.nights[j], n, j)"><svg class="vstrip" :viewBox="`0 0 ${stripW()} 22`" :style="`width:${stripW()}px`" x-html="OP.visStrip(ov.nights[j], n, OP.color(t.color), stripW())"></svg></span></template></span></td>
+              <template x-for="c in optCols().filter(c => shown.includes(c.k))"><td class="num" x-text="c.fmt(t)"></td></template>
+              <td class="muted small notes-cell" x-text="t.notes || ''" :title="t.notes || ''"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+      <datalist id="groups"><template x-for="g in groups"><option :value="g"></option></template></datalist>
+      <div class="empty" x-show="!targets.length">No targets yet. Import a catalog or a Keck starlist, or add one by name.</div>
+      </div>
+      <div class="grid3 sheet-foot">
+        <div><div class="muted small">Targets</div><div class="big" x-text="rows().length"></div></div>
+        <div><div class="muted small">Priority 1</div><div class="big" x-text="rows().filter(t=>t.priority===1).length"></div></div>
+        <div title="all pointings of the listed targets, overheads included"><div class="muted small">Planned on sky</div><div class="big" x-text="`${(rows().reduce((a,t)=>a+((ovOf(t)||{}).planned_s||0),0)/3600).toFixed(1)} h`"></div></div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- add target -->
+  <div class="modal-bg" x-show="add.show" @click.self="add.show=false">
+    <div class="modal" style="width:540px">
+      <h2>Add target</h2>
+      
+      <div class="addform">
+        <label class="f span2">Name
+          <div class="row" style="gap:8px;align-items:stretch">
+            <input x-model="add.name" x-ref="addName" placeholder="NGC 4214" style="flex:1"
+              @keydown.enter.prevent="String(add.ra || '').trim() ? create() : lookup()">
+            <button type="button" @click="lookup()" :disabled="add.busy || !(add.name || '').trim()" title="fill RA, Dec, cz and distance from NED" style="white-space:nowrap">Look up in NED</button>
+          </div></label>
+        <div class="span2 small" :class="add.warn ? 'warn' : 'muted'" x-show="add.msg" x-text="add.msg" style="margin-top:-4px"></div>
+        <label class="f">RA <input x-model="add.ra" placeholder="12:15:39.2 or 183.9133" @keydown.enter.prevent="create()"></label>
+        <label class="f">Dec <input x-model="add.dec" placeholder="+36:19:37 or 36.327" @keydown.enter.prevent="create()"></label>
+        
+        <label class="f">cz (km/s)<input type="number" x-model.number="add.velocity_kms" placeholder="optional"></label>
+        <label class="f">Distance (Mpc)<input type="number" step="0.01" x-model.number="add.distance_mpc" placeholder="optional"></label>
+        <label class="f">Group<input list="groups" x-model="add.group" placeholder="Science"></label>
+        <label class="f">Priority<select x-model.number="add.priority"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
+      </div>
+      <div class="msg error small" x-show="add.err" style="margin-top:8px"><span class="ic">✕</span><span x-text="add.err"></span></div>
+      <div class="row end" style="margin-top:12px"><button @click="add.show=false">Cancel</button><button class="primary" @click="create()" :disabled="add.busy || !String(add.ra || '').trim()">Add</button></div>
+    </div>
+  </div>
+
+  <!-- import -->
+  <div class="modal-bg" x-show="imp.show" @click.self="imp.show=false">
+    <div class="modal">
+      <h2 x-text="imp.mode==='catalog' ? 'Import target catalog' : 'Import Keck starlist'"></h2>
+      <div class="small muted" x-show="imp.mode==='catalog'">CSV, ECSV or whitespace table. Recognized columns include id/name, ra, dec (deg or sexagesimal), vel/cz, z, dist, logmsun, priority, group, notes; other columns are kept as metadata. Zeros in vel/dist/logM are treated as unknown.</div>
+      <div class="small muted" x-show="imp.mode==='starlist'">Pointings are grouped into targets by name suffix: <code>_p0</code> science, <code>_sky</code>/<code>_of</code> sky, <code>_OS_1</code> offset star (raoffset/decoffset kept). Lines without rotdest that match a KCWI DRP standard become standards.</div>
+      <div class="row" style="margin:10px 0"><input type="file" @change="imp.file=$event.target.files[0]; preview()"><span class="muted">or paste below</span>
+        <label class="inline" x-show="imp.mode==='starlist'"><input type="checkbox" x-model="imp.rename"> rename clashing pointing names</label>
+        <label class="inline" x-show="imp.mode==='catalog'"><input type="checkbox" x-model="imp.update"> update existing targets</label></div>
+      <textarea class="mono" rows="6" x-model="imp.text" @input.debounce.500ms="imp.file=null; preview()" placeholder="paste here"></textarea>
+      <div x-show="imp.res" style="margin-top:10px">
+        <template x-if="imp.mode==='catalog' && imp.res">
+          <div>
+            <div class="small muted">Column mapping: <span class="mono" x-text="JSON.stringify(imp.res.mapping)"></span></div>
+            <div class="scroll" style="max-height:260px;margin-top:6px"><table class="t small"><thead><tr><th>Name</th><th>RA</th><th>Dec</th><th>cz</th><th>dist</th><th>action</th></tr></thead>
+              <tbody><template x-for="t in imp.res.targets"><tr><td x-text="t.name"></td><td class="mono" x-text="OP.fmtRA(t.ra)"></td><td class="mono" x-text="OP.fmtDec(t.dec)"></td><td x-text="t.velocity_kms ?? '—'"></td><td x-text="t.distance_mpc ?? '—'"></td><td x-text="t.action"></td></tr></template></tbody></table></div>
+          </div>
+        </template>
+        <template x-if="imp.mode==='starlist' && imp.res">
+          <div class="scroll" style="max-height:280px"><table class="t small"><thead><tr><th>Target</th><th>Kind</th><th>Pointings</th></tr></thead>
+            <tbody><template x-for="g in imp.res.plan"><tr><td x-text="g.target"></td><td x-text="g.kind"></td><td class="mono" x-text="g.pointings.map(p=>p.name + (p.role!=='science' ? ' ['+p.role+']' : '')).join(', ')"></td></tr></template></tbody></table></div>
+        </template>
+        <template x-for="i in (imp.res && imp.res.issues) || []"><div class="msg" :class="i.level"><span class="ic" x-text="i.level==='error'?'✕':i.level==='warning'?'!':'i'"></span><span x-text="(i.name ? i.name+': ' : '') + (i.line ? 'line '+i.line+': ' : '') + i.message"></span></div></template>
+      </div>
+      <div class="row end" style="margin-top:12px"><button @click="imp.show=false">Cancel</button><button class="primary" :disabled="!imp.res" @click="commit()">Import</button></div>
+    </div>
+  </div>
+
+  <!-- bulk -->
+  <div class="modal-bg" x-show="bulk.show" @click.self="bulk.show=false">
+    <div class="modal" style="width:520px">
+      <h2>Edit <span x-text="checked.length"></span> targets</h2>
+      <div class="grid2">
+        <label class="f">Priority<select x-model="bulk.priority"><option value="">(unchanged)</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+        <label class="f">Group<input list="groups" x-model="bulk.group" placeholder="(unchanged)"></label>
+        <label class="f">Kind<select x-model="bulk.kind"><option value="">(unchanged)</option><option>science</option><option>standard</option><option>sky</option></select></label>
+      </div>
+      <div class="small" style="margin-top:8px" x-show="bulk.preview"><b>Preview</b>
+        <template x-for="p in bulk.preview || []"><div x-text="p.name + ': ' + (Object.keys(p.changes).length ? Object.entries(p.changes).map(([k,v])=>`${k} ${v[0]??'—'} → ${v[1]}`).join(', ') : 'no change')"></div></template></div>
+      <div class="row end" style="margin-top:12px"><button @click="bulk.show=false; bulk.preview=null">Cancel</button><button @click="bulkRun(true)">Preview</button><button class="primary" :disabled="!bulk.preview" @click="bulkRun(false)">Apply</button></div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block head %}<script src="/static/vendor/plotly-basic.min.js?v={{ asset_v }}"></script>{% endblock %}
+{% block scripts %}<script>OP.run = {{ run | tojson }};</script><script src="/static/js/visplot.js?v={{ asset_v }}"></script><script src="/static/js/visibility.js?v={{ asset_v }}"></script><script src="/static/js/targets.js?v={{ asset_v }}"></script>{% endblock %}

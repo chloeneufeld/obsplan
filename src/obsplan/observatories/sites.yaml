@@ -1,0 +1,33 @@
+# Observatory definitions.  Coordinates are geodetic (WGS84).
+keck2:
+  name: W. M. Keck Observatory, Keck II
+  short: Keck II
+  latitude_deg: 19.82636
+  longitude_deg: -155.47502
+  elevation_m: 4160
+  timezone: Pacific/Honolulu
+  # Telescope pointing limits (https://www2.keck.hawaii.edu/inst/common/TelLimits.html):
+  # 18-89.5 deg elevation, except azimuth 185.3-332.8 deg (south-west to north-west) where the
+  # telescope hits the Nasmyth deck below 36.8 deg, so setting targets are lost earlier than rising ones.
+  min_elevation_deg: 18.0
+  max_elevation_deg: 89.5
+  pointing_limits:
+    - {az_min: 185.3, az_max: 332.8, min_elevation_deg: 36.8, label: "Nasmyth deck (S-W)"}
+  guiding_warning_deg: 85.0     # stable guiding not guaranteed for transits above ~85 deg
+  default_twilight: nautical   # science window between 12-degree twilights
+  instruments: [kcwi]
+  source: "astropy sites registry entry 'keck' (lat/lon/height)"
+  provenance:
+    - {parameter: "Keck II pointing limits: 18-89.5 deg; 36.8 deg at azimuth 185.3-332.8 deg (Nasmyth deck)",
+       source_type: official_documentation, status: documented, last_checked: "2026-12-08", applicable: "all",
+       empirical_validation: passed, uncertainty: "",
+       source: "https://www2.keck.hawaii.edu/inst/common/TelLimits.html"}
+    - {parameter: "Guiding above ~85 deg elevation not guaranteed (warning only)", source_type: official_documentation,
+       status: documented, last_checked: "2026-12-08", applicable: "all", empirical_validation: passed, uncertainty: "",
+       source: "https://www2.keck.hawaii.edu/inst/common/TelLimits.html"}
+  verified: true
+  note: >-
+    Keck II reaches 18 deg elevation in most directions, but only 36.8 deg between
+    azimuth 185.3 and 332.8 deg, where the telescope meets the Nasmyth deck: targets
+    setting in the west are lost earlier than they rise in the east. Guiding is not
+    guaranteed for transits above ~85 deg.

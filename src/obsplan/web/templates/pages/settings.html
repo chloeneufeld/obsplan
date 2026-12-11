@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block content %}
+<div x-data="settingsPage()" x-cloak>
+  <div class="page-head"><div><h1>Settings</h1></div>
+    </div>
+  <div class="cols c2" style="align-items:start">
+    <div>
+      <div class="card" id="data">
+        <div class="row"><h2 style="margin:0">Your data &amp; backups</h2><span class="grow"></span>
+          <button class="btn sm" @click="backup()" :disabled="busy">Back up now</button></div>
+        <table class="t small" x-show="st.database">
+          <tr><td>Data folder</td><td class="mono" x-text="st.data_dir"></td><td class="faint" x-text="srcLabel(st.data_dir_source)"></td></tr>
+          <tr><td>Database</td><td class="mono" x-text="st.database"></td><td class="faint" x-text="mb(st.database_bytes)"></td></tr>
+          <tr><td>Backups</td><td class="mono" x-text="st.backups && st.backups.directory"></td><td></td></tr>
+          <tr><td>Last run archive</td><td x-text="when(st.backups && st.backups.last_run_export)"></td>
+            <td class="faint" x-text="st.backups ? st.backups.run_files.length + ' run file(s)' : ''"></td></tr>
+          <tr><td>Last snapshot</td><td x-text="when(st.backups && st.backups.last_snapshot)"></td>
+            <td class="faint" x-text="st.backups ? st.backups.snapshots.length + ' kept' : ''"></td></tr>
+        </table>
+        <div class="row" style="margin-top:10px">
+          {% if run %}<a class="btn sm" :href="`/api/runs/${OP.runId}/archive.json`">Download this run</a>{% endif %}
+          <label class="btn sm">Import a run…<input type="file" accept=".json,application/json" hidden @change="importRun($event)"></label>
+          <span class="small" :class="msgClass" x-text="msg"></span>
+        </div>
+        <ul class="small muted" style="margin:10px 0 0;padding-left:18px;line-height:1.7">
+          <li>Each changed run is saved as a JSON file every 5 minutes; the database is copied hourly. A downloaded run file imports on any computer.</li>
+          <li>To move your data: stop obsplan, move the folder, then start with <code>obsplan serve --data NEW/PATH</code>.</li>
+          <li>To go back to a snapshot: stop obsplan and copy the file from <code>backups/snapshots</code> over <code>obsplan.sqlite</code>.</li>
+        </ul>
+      </div>
+      {% if run %}<div class="card">
+        <h2>Default observing constraints (this run)</h2>
+        <div class="grid2" @change="save()">
+          <label class="f">Max airmass<input type="number" step="0.1" x-model.number="c.max_airmass"></label>
+          <label class="f">Twilight limit<select x-model="c.twilight"><option value="nautical">12° (nautical)</option><option value="astronomical">18° (astronomical)</option><option value="civil">6° (civil)</option><option value="sunset">sunset/sunrise</option></select></label>
+          <label class="f">Min Moon separation (°)<input type="number" x-model.number="c.min_moon_sep_deg"></label>
+          <label class="f">Airmass formula<select x-model="c.airmass_model"><option value="secz">sec z</option><option value="pickering2002">Pickering (2002)</option></select></label>
+          <label class="f">Min elevation (°) <span class="faint">blank = telescope limit</span><input type="number" x-model.number="c.min_elevation_deg"></label>
+        </div>
+        <div class="small faint" style="margin-top:6px">A target can override these on its own page.</div>
+      </div>{% endif %}
+      <div class="card" x-data>
+        <h2>Display</h2>
+        <div class="grid2">
+          <label class="f">Theme<select :value="OP.theme()" @change="OP.setTheme($event.target.value)">
+            <option value="dark">Dark</option><option value="light">Light</option></select></label>
+          <span></span>
+          <label class="f">Show times in<select :value="$store.time.mode" @change="OP.setTimeMode($event.target.value)">
+            <option value="site" x-text="`Observatory (${OP.siteZone})`"></option><option value="utc">UT</option><option value="user">My time zone</option></select></label>
+          <label class="f">My time zone<select :value="$store.time.userZone" @change="OP.setUserZone($event.target.value)">
+            <template x-for="z in [...new Set([OP.browserZone, 'America/New_York','America/Chicago','America/Denver','America/Phoenix','America/Los_Angeles','Pacific/Honolulu','UTC','Europe/London','Europe/Berlin','Asia/Tokyo','Australia/Sydney'])]">
+              <option :value="z" x-text="`${z} (${OP.zoneLabel(z)})`" :selected="z===$store.time.userZone"></option></template></select></label>
+        </div>
+        <div class="small faint" style="margin-top:6px">Times are also switchable from the top bar. Stored per browser; the database keeps UTC. Your browser reports <span x-text="OP.browserZone"></span>.</div>
+      </div>
+      <div class="card" id="connection" x-data="{net: null, busy: false}">
+        <div class="row"><h2 style="margin:0">Connection</h2><span class="grow"></span>
+          <button class="btn sm" :disabled="busy" @click="busy = true; net = null; OP.get('/api/net/check').then(r => net = r).finally(() => busy = false)" x-text="busy ? 'Checking…' : 'Test connection'"></button></div>
+        <div class="small muted" style="margin-top:6px">Survey images and NED lookups are downloaded once and kept in your data folder.</div>
+        <template x-if="net"><div style="margin-top:8px">
+          <template x-for="c in net.checks"><div class="row small" style="gap:8px;margin-top:3px">
+            <span :class="c.ok ? 'ok' : 'warn'" x-text="c.ok ? '✓' : '✗'"></span><b x-text="c.name" style="min-width:150px"></b><span :class="c.ok ? 'muted' : 'warn'" x-text="c.message"></span></div></template>
+          <div class="small faint" style="margin-top:6px" x-text="`Certificates: ${net.certificates}` + (net.offline ? ' · offline mode is on (OBSPLAN_OFFLINE)' : '')"></div>
+        </div></template>
+        <div class="small faint" style="margin-top:6px">If images fail with a certificate error on a university, VPN or company network: obsplan uses your computer's
+          certificates (like your browser) when the <span class="mono">truststore</span> package is installed; or set <span class="mono">REQUESTS_CA_BUNDLE</span> to the certificate file your IT gives you.</div>
+      </div>
+      <div class="card">
+        <h2>Observatory</h2>
+        <template x-if="site"><table class="t small">
+          <tr><td>Name</td><td x-text="site.name"></td></tr><tr><td>Location</td><td x-text="`${site.latitude_deg}°, ${site.longitude_deg}°, ${site.elevation_m} m`"></td></tr>
+          <tr><td>Time zone</td><td x-text="site.timezone"></td></tr><tr><td>Pointing limits</td><td x-text="site.limit_text"></td></tr>
+          <tr><td>Status</td><td :class="site.verified ? 'ok' : 'warn'" x-text="site.verified ? 'from Keck documentation' : 'planning defaults: verify'"></td></tr>
+          <tr><td>Note</td><td class="muted" x-text="site.note"></td></tr></table></template>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row"><h2 style="margin:0">KCWI + KCRM definition</h2><span class="grow"></span><span class="mono small" x-text="'v' + d.version"></span></div>
+      <div class="small muted" x-text="`Transcribed ${d.verified_on} · ${d.applicability}`"></div>
+      <div class="small" style="margin:6px 0"><template x-for="(u,k) in d.sources"><div><span class="muted" x-text="k + ': '"></span><a :href="u" target="_blank" x-text="u"></a></div></template></div>
+      <template x-if="pending.length">
+        <div style="margin-top:10px"><h3>Values still to verify <span class="faint small" x-text="`(${pending.length})`"></span></h3>
+          <table class="t small"><thead><tr><th>Parameter</th><th>Status</th><th>Uncertainty</th></tr></thead>
+            <tbody><template x-for="p in pending"><tr><td x-text="p.parameter"></td><td class="warn" x-text="p.status.replaceAll('_',' ')"></td>
+              <td class="faint" x-text="p.uncertainty || ''"></td></tr></template></tbody></table></div></template>
+      <h3 style="margin-top:12px">Slicers</h3>
+      <table class="t small"><thead><tr><th>Slicer</th><th>Field of view</th><th>Slice width</th><th>Slices</th><th></th></tr></thead>
+        <tbody><template x-for="(s,k) in d.slicers"><tr><td x-text="s.label"></td><td x-text="`${s.across_arcsec}″ × ${d.geometry.slice_length_arcsec}″`"></td><td x-text="s.slice_width_arcsec + '″'"></td>
+          <td x-text="Math.round(s.across_arcsec/s.slice_width_arcsec)"></td><td class="faint" x-text="s.note || ''"></td></tr></template></tbody></table>
+      <div class="msg" :class="d.geometry && d.geometry.pa_convention_verified ? 'info' : 'warning'" style="margin-top:6px"><span class="ic" x-text="d.geometry && d.geometry.pa_convention_verified ? '✓' : '!'"></span><span x-text="d.geometry && d.geometry.pa_convention_note"></span></div>
+      <h3 style="margin-top:12px">Gratings</h3>
+      <table class="t small"><thead><tr><th>Grating</th><th>R (L/M/S)</th><th>Å/px</th><th>Range (Å)</th><th>Status</th></tr></thead>
+        <tbody><template x-for="(g,k) in Object.assign({}, d.blue_gratings, d.red_gratings)"><tr><td x-text="k"></td>
+          <td x-text="(g.resolving_power_is_lower_limit ? '>' : '') + [g.resolving_power.large, g.resolving_power.medium, g.resolving_power.small].join(' / ')"></td>
+          <td x-text="g.dispersion_A_per_pix"></td><td x-text="g.total_range.join('–')"></td>
+          <td :class="g.verified ? 'ok' : 'warn'" x-text="g.verified ? 'verified' : (g.note || 'lab / forthcoming')"></td></tr></template></tbody></table>
+      <h3 style="margin-top:12px">Overhead estimates</h3>
+      <table class="t small"><template x-for="(v,k) in d.overheads || {}"><tr x-show="k!=='verified'"><td x-text="k"></td><td x-text="typeof v === 'object' ? JSON.stringify(v) : v"></td></tr></template></table>
+      <div class="small warn">Estimates, not measurements. Edit <code>instruments/kcwi/definition.yaml</code> (bump its version) or override per exposure preset.</div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>OP.run = {{ run | tojson }};
+function settingsPage() {
+  return {
+    run: OP.run || { instrument: "kcwi", observatory: "keck2", constraints: {} },
+    c: Object.assign({ max_airmass: 2.0, twilight: "nautical", min_moon_sep_deg: 0, airmass_model: "secz", min_elevation_deg: null }, (OP.run || {}).constraints),
+    d: {}, meta: {}, site: null, st: {}, busy: false, msg: "", msgClass: "faint",
+    get pending() {
+      const own = (this.d.provenance || []).map(p => p);
+      const site = (this.site && this.site.provenance) || [];
+      return [...own, ...site].filter(p => p.status && p.status !== "verified");
+    },
+    async init() {
+      [this.d, this.meta, this.st] = await Promise.all([OP.instrument(this.run.instrument), OP.get("/api/meta"), OP.get("/api/storage")]);
+      this.site = this.meta.sites.find(s => s.key === this.run.observatory);
+    },
+    srcLabel(s) { return ({ config: "your choice", default: "default", OBSPLAN_DATA: "from OBSPLAN_DATA" })[s] || s || ""; },
+    mb(b) { return b ? (b / 1e6).toFixed(1) + " MB" : ""; },
+    when(iso) { return iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "not yet"; },
+    say(m, cls) { this.msg = m; this.msgClass = cls || "faint"; },
+    async backup() {
+      this.busy = true;
+      try { const r = await OP.post("/api/backup"); this.st = r.storage; this.say(`Saved ${r.result.exported.length} run file(s) and a snapshot.`, "ok"); }
+      catch (e) { this.say(e.message, "err"); } finally { this.busy = false; }
+    },
+    async importRun(ev) {
+      const f = ev.target.files[0]; ev.target.value = ""; if (!f) return;
+      const fd = new FormData(); fd.append("file", f);
+      try {
+        const r = await OP.api("POST", "/api/runs/import-archive", fd);
+        this.say(`Imported as “${r.name}”.`, "ok");
+        setTimeout(() => location.href = `/runs/${r.run_id}/overview`, 700);
+      } catch (e) { this.say(e.message, "err"); }
+    },
+    async save() {
+      const c = {}; for (const [k, v] of Object.entries(this.c)) if (v !== "" && v !== null && !Number.isNaN(v)) c[k] = v;
+      const r = await OP.patch(`/api/runs/${OP.runId}`, { constraints: c, revision: this.run.revision }); this.run.revision = r.revision;
+    },
+  };
+}
+</script>
+{% endblock %}

@@ -1,0 +1,68 @@
+<script>
+function expPage() {
+  return {
+
+    recipes: [], configs: [], cur: null, est: null, cfgId: null, cal: { plan: [] },
+    async init() {
+      [this.recipes, this.configs] = await Promise.all([OP.get(`/api/runs/${OP.runId}/recipes`), OP.get(`/api/runs/${OP.runId}/configurations`)]);
+      this.cfgId = (this.configs.find(c => c.is_default) || this.configs[0] || {}).id;
+      if (this.recipes[0]) this.pick(this.recipes[0]);
+    },
+    intText() {
+      const i = this.est.integration, b = i.blue_s / 60, r = i.red_s / 60;
+      return Math.abs(b - r) < 0.05 ? `${b.toFixed(1)} min` : `${b.toFixed(1)} / ${r.toFixed(1)} min`;
+    },
+    // step by step: an explicit list of stops at the pointing instead of a repeated block with a sky pattern
+    stepMode() { return !!this.cur && Array.isArray(this.cur.params.steps); },
+    toSteps() {
+      if (this.stepMode()) return;
+      const p = this.cur.params, seq = (this.est && this.est.sequence) || ["block"];
+      let nb = 0, ns = 0;
+      const many = seq.filter((x) => x === "block").length > 1, manySky = seq.filter((x) => x === "sky").length > 1;
+      p.steps = seq.map((x) => x === "sky"
+        ? { label: manySky ? `Sky ${++ns}` : "Sky", kind: "sky", blue_n: p.n_sky || 1, blue_s: p.sky_exptime_s || 0, red_n: p.n_sky || 1, red_s: p.sky_red_exptime_s || p.sky_exptime_s || 0 }
+        : { label: many ? `Block ${++nb}` : "Science", kind: "science", blue_n: p.n_exp || 1, blue_s: p.exptime_s || 0, red_n: p.n_red || p.n_exp || 1, red_s: p.red_exptime_s || p.exptime_s || 0 });
+      p.repeats = 1;                                   // the list already spells out every block
+      this.save();
+    },
+    async toPattern() {
+      if (!this.stepMode()) return;
+      if (this.cur.params.steps.length && !(await OP.confirm("Go back to one repeated block with a sky pattern? The list of steps is discarded.", { ok: "Discard the steps" }))) return;
+      delete this.cur.params.steps; this.save();
+    },
+    addStep(kind) {
+      const st = this.cur.params.steps, like = [...st].reverse().find((s) => s.kind === kind);
+      const n = st.filter((s) => s.kind === kind).length + 1;
+      st.push(Object.assign({ blue_n: 1, blue_s: 600, red_n: 1, red_s: 600 }, like && JSON.parse(JSON.stringify(like)), { label: kind === "sky" ? `Sky ${n}` : `Step ${n}`, kind }));
+      this.save();
+    },
+    copyStep(i) { const st = this.cur.params.steps; st.splice(i + 1, 0, JSON.parse(JSON.stringify(st[i]))); this.save(); },
+    delStep(i) { this.cur.params.steps.splice(i, 1); this.save(); },
+    moveStep(i, d) { const st = this.cur.params.steps, j = i + d; if (j < 0 || j >= st.length) return; [st[i], st[j]] = [st[j], st[i]]; this.save(); },
+    pick(r) { this.cur = JSON.parse(JSON.stringify(r)); this.estimate(); },
+    clean() { const p = {}; for (const [k, v] of Object.entries(this.cur.params)) if (v !== "" && v !== null && v !== undefined && !Number.isNaN(v)) p[k] = v; return p; },
+    async estimate() { const c = this.configs.find(x => x.id === this.cfgId); this.est = await OP.post(`/api/runs/${OP.runId}/recipes/estimate`, { params: this.clean(), config: c ? c.params : null }); },
+    // saves run one at a time; edits made meanwhile are sent right after (always the latest values)
+    async save() {
+      if (this._saving) { this._again = true; return; }
+      this._saving = true;
+      try {
+        do {
+          this._again = false;
+          const r = await OP.patch(`/api/recipes/${this.cur.id}`, { name: this.cur.name, notes: this.cur.notes || null, params: this.clean(), revision: this.cur.revision });
+          this.cur.revision = r.revision;
+          const i = this.recipes.findIndex(x => x.id === r.id); this.recipes[i] = Object.assign({}, r, { estimate: this.est });
+        } while (this._again);
+        await this.estimate();
+      } finally { this._saving = false; }
+    },
+    async add() { const r = await OP.post(`/api/runs/${OP.runId}/recipes`, { name: "New preset", params: { n_exp: 2, exptime_s: 600, repeats: 1, sky_pattern: "none", sky_every: 1, n_sky: 1, sky_exptime_s: 600 } }); this.recipes = await OP.get(`/api/runs/${OP.runId}/recipes`); this.pick(this.recipes.find(x => x.id === r.id)); },
+    async remove() { if (!(await OP.confirm("Delete this preset? Pointings and blocks using it fall back to the run default.", { ok: "Delete", danger: true }))) return; await OP.del(`/api/recipes/${this.cur.id}`); this.recipes = await OP.get(`/api/runs/${OP.runId}/recipes`); this.cur = null; if (this.recipes[0]) this.pick(this.recipes[0]); },
+    segs() { const b = this.est.breakdown, T = this.est.total_s;
+      const sci = Math.max(this.est.integration.blue_s, this.est.integration.red_s), sky = Math.max(this.est.integration.sky_blue_s, this.est.integration.sky_red_s);
+      return [["Science", sci, "--sci"], ["Sky", sky, "--ovh"], ["Overhead", Math.max(T - sci - sky, 0), "--buf"]]
+        .filter(s => s[1] > 0).map(([l, v, c]) => ({ l, v, c: OP.css(c), pct: 100 * v / T })); },
+    async loadCal() { this.cal = await OP.get(`/api/runs/${OP.runId}/calibrations`); },
+  };
+}
+</script>
