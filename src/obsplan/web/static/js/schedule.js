@@ -165,7 +165,13 @@ function schedPage() {
       if (this.selB && !this.selB.night_id) this.selB = null; await this.loadNight();
     },
     // ------------------------------------------------ timeline geometry
-    range() { const w = this.val.window, a = Date.parse(w.start_utc) - 20 * 60e3, b = Date.parse(w.end_utc) + 20 * 60e3; return [a, b]; },
+    // the time axis: from a little before sunset to a little after sunrise (the usable window with a margin until the night's times are in)
+    range() {
+      const w = this.val.window, n = this.vis && this.vis.night;
+      let a = Date.parse(w.start_utc) - 20 * 60e3, b = Date.parse(w.end_utc) + 20 * 60e3;
+      if (n) { a = Math.min(a, Date.parse(n.sunset.utc) - 15 * 60e3); b = Math.max(b, Date.parse(n.sunrise.utc) + 15 * 60e3); }
+      return [a, b];
+    },
     tx(t) { const [a, b] = this.range(); return (W * (Date.parse(t) - a)) / (b - a); },
     xt(x) { const [a, b] = this.range(); return a + (x / W) * (b - a); },
     // x-ranges (svg units) where the telescope can reach target t during the schedulable night
@@ -193,8 +199,22 @@ function schedPage() {
       const H = this.H;
       const c = (n) => OP.css(n), w = this.val.window, [a, b] = this.range();
       let s = `<rect x="0" y="0" width="${W}" height="${H}" fill="${c("--panel")}"/>`;
-      const x0 = this.tx(w.start_utc), x1 = this.tx(w.end_utc);
-      s += `<rect x="0" y="0" width="${x0}" height="${H}" fill="${c("--shade-2")}"/><rect x="${x1}" y="0" width="${W - x1}" height="${H}" fill="${c("--shade-2")}"/>`;
+      const clampX = (t) => Math.min(Math.max(this.tx(t), 0), W);
+      if (this.vis && this.vis.night) {
+        // daylight and the twilights in steps, as in the plot below and on the printed plan; clear when it is dark
+        for (const [t0, t1, op] of OP.skyBands(this.vis)) { const xa = clampX(t0), xb = clampX(t1); if (xb > xa) s += `<rect x="${xa}" y="0" width="${xb - xa}" height="${H}" fill="${OP.skyColor()}" opacity="${op}"/>`; }
+        // the Moon above the horizon: a tint over that part of the night, and a bar along the top that says so
+        const m = OP.moonTint(this.vis), pct = Math.round(100 * (this.vis.night.moon_illumination || 0));
+        for (const [t0, t1] of OP.moonSpans(this.vis)) {
+          const xa = clampX(t0), xb = clampX(t1); if (xb <= xa) continue;
+          s += `<g><title>Moon up ${this.lt(t0)}–${this.lt(t1)} · ${pct}% illuminated</title><rect x="${xa}" y="14" width="${xb - xa}" height="${H - 14}" fill="${m.color}" opacity="${m.opacity}"/>
+            <rect x="${xa}" y="14" width="${xb - xa}" height="3.5" fill="${m.color}" opacity="0.85"/>
+            ${xb - xa > 70 ? `<text x="${xa + 4}" y="${H - 5}" font-size="10.5" fill="${m.color}">☾ Moon up${xb - xa > 150 ? ` until ${this.lt(t1)} · ${pct}%` : ""}</text>` : ""}</g>`;
+        }
+      } else {
+        const x0 = this.tx(w.start_utc), x1 = this.tx(w.end_utc);
+        s += `<rect x="0" y="0" width="${x0}" height="${H}" fill="${c("--shade-2")}"/><rect x="${x1}" y="0" width="${W - x1}" height="${H}" fill="${c("--shade-2")}"/>`;
+      }
       const h0 = new Date(a); h0.setUTCMinutes(0, 0, 0);
       for (let t = h0.getTime() + 3600e3; t < b; t += 3600e3) {
         const x = (W * (t - a)) / (b - a);
@@ -202,11 +222,12 @@ function schedPage() {
       }
       // twilight: 6 / 12 (nautical) / 18 (astronomical) degree lines, labelled
       const n = this.vis && this.vis.night;
-      if (n) for (const [k, lab, col, dash] of [["civil", "6°", "--muted", "2 3"], ["nautical", "12°", "--accent", "2 3"], ["astronomical", "18°", "--accent", "6 3"]])
-        for (const e of n[k] || []) {
+      if (n) for (const [k, lab, col, dash] of [["sun", "sun", "--text", ""], ["civil", "6°", "--muted", "2 3"], ["nautical", "12°", "--accent", "2 3"], ["astronomical", "18°", "--accent", "6 3"]])
+        for (const e of k === "sun" ? [n.sunset, n.sunrise] : n[k] || []) {
           const x = this.tx(e.utc); if (x < 0 || x > W) continue;
+          const evening = e === n.sunset;             // "sunset" is written to the left of its line, clear of the 6° label
           s += `<line x1="${x}" y1="14" x2="${x}" y2="${H}" stroke="${c(col)}" stroke-width="1" stroke-dasharray="${dash}" opacity="0.8"/>
-            <text x="${x + 2}" y="24" font-size="9" fill="${c(col)}">${lab}</text>`;
+            <text x="${evening ? x - 2 : x + 2}" y="24" font-size="9" ${evening ? 'text-anchor="end"' : ""} fill="${c(col)}">${k === "sun" ? (evening ? "sunset" : "sunrise") : lab}</text>`;
         }
       // observable windows of the targets on the night, one row each, on the same time axis
       const shown = this.shownTargets();

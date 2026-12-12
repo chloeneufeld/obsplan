@@ -32,6 +32,28 @@ def _brief(issue: dict, b: dict, tz) -> str:
     return _TOKEN.sub(lambda m: _fmt(Time(m.group(1)), tz), issue["message"])
 
 
+_SETUP_KEYS = {"slicer", "blue_grating", "blue_cwave", "red_grating", "red_cwave", "binning", "blue_readout", "red_readout", "name"}
+
+
+def _setup(cfg: dict, inst) -> dict:
+    """A configuration as it is entered at the telescope: slicer; per arm the grating, central and peak wavelength
+    and the readout; binning; the wavelengths covered; anything else it holds, as it is stored."""
+    from ..project.nightlog import setup_from_config
+    p = cfg.get("params") or {}
+    row = setup_from_config(p, "", inst)
+    band = lambda arm: "–".join(f"{v:.0f}" for v in (cfg.get("bands") or {}).get(arm) or ())
+    nice = lambda v: ("yes" if v else "no") if isinstance(v, bool) else str(v).replace("_", " ") if v not in (None, "") else ""
+    try:                                         # the readout modes in force (the instrument's default where none is chosen)
+        ro = inst.readouts(p)
+    except Exception:
+        ro = {}
+    return dict(name=cfg["name"], slicer=row["slicer"], binning=p.get("binning") or "1x1",
+                blue=dict(grating=row["blue_grating"], cwave=row["cwave_b"], pwave=row["pwave_b"], readout=ro.get("blue_mode") or nice(p.get("blue_readout")), band=band("blue")),
+                red=dict(grating=row["red_grating"], cwave=row["cwave_r"], pwave=row["pwave_r"], readout=ro.get("red_mode") or nice(p.get("red_readout")), band=band("red")),
+                other=[f"{k.replace('_', ' ')}: {nice(v)}" for k, v in p.items() if k not in _SETUP_KEYS and v not in (None, "", [], {}, False)],
+                notes=(cfg.get("notes") or "").strip())
+
+
 def _zone(name):
     """A time zone by IANA name, or ``None`` when it is missing or unknown."""
     from zoneinfo import ZoneInfo
@@ -106,6 +128,10 @@ def night_plan(p, run_id, night_id, schedule_id=None, tz_name: str | None = None
     cfg_used = {c for b in blocks if b["kind"] == "science" for c in b.get("configuration_ids") or []}
     cfgs = [c for c in p.list_configurations(run_id) if c["id"] in cfg_used]
     inst = p.instrument(run_id)
+    # every setup of the night (science and standards) in the order it is first needed, with what is typed in at the telescope
+    order = list(dict.fromkeys(c for b in blocks if b["kind"] in ("science", "standard") for c in b.get("configuration_ids") or []))
+    by_id = {c["id"]: c for c in p.list_configurations(run_id, current_only=False)}
+    setups = [_setup(by_id[c], inst) for c in order if c in by_id]
     cal = inst.calibrations([dict(c["params"], name=c["name"]) for c in cfgs]) if cfgs else []
     sl = p.starlist(run_id, night_id=night_id, comments=False)
     fig = ""
@@ -121,7 +147,8 @@ def night_plan(p, run_id, night_id, schedule_id=None, tz_name: str | None = None
     return dict(run=run, night=night, night_index=idx, site=site.to_dict(), zones=[z["label"] for z in zones],
                 tz_name=tz_name if len(zones) > 2 else "", window=w, times=times, moon_pct=round(nt.moon_illumination * 100),
                 rows=rows, targets=list(targets.values()), scheduled_h=round(sum(b["duration_s"] for b in blocks) / 3600, 2),
-                any_warnings=any(r["warnings"] for r in rows), figure=fig,
+                any_warnings=any(r["warnings"] for r in rows), figure=fig, setups=setups,
+                setup_notes=any(s["notes"] for s in setups),
                 calibrations=cal, starlist=sl["text"],
                 generated=dt.datetime.now(utc).strftime("%Y-%m-%d %H:%M UT"))
 

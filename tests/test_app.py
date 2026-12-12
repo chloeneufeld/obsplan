@@ -72,6 +72,11 @@ def test_printable_night_plan(client):
     q = next(x for x in t["pointings"] if x["role"] == "science")
     assert q["configuration_name"] and q["exposure_summary"] and t["windows"] == [sci["times"][0]]
     assert d["figure"].startswith("<svg") and "sunset" in d["figure"] and sci["label"] in d["figure"]   # the night at a glance
+    assert "Moon" in d["figure"]                                                     # ... with the hours the Moon is up
+    (s,) = d["setups"]                                                               # the setups, as entered at the telescope
+    assert s["name"] == sci["config"] and s["slicer"] == "Medium" and s["binning"]
+    assert s["blue"]["grating"] == "BM" and s["blue"]["cwave"] == "4950" and s["blue"]["readout"] and "–" in s["blue"]["band"]
+    assert s["red"]["grating"] == "RH2" and s["red"]["cwave"] == "6600"
     # a third zone of your choosing; one that matches the site or UT adds nothing
     d3 = night_plan(p, rid, n["id"], tz_name="America/Chicago", figure=False)
     assert d3["zones"][2] == "Chicago (CST)" and len(d3["rows"][0]["times"]) == 3 and d3["figure"] == ""
@@ -84,6 +89,18 @@ def test_printable_night_plan(client):
     assert "Afternoon calibrations" in html and sci["label"] in html and q["name"] in html and q["exposure_summary"] in html
     assert "guide star is faint" in html and "Chicago (CST)" in html and f"/api/targets/{t['id']}/chart.png" in html
     assert "LST" not in html and "<th>#</th>" not in html and '<svg class="nightfig"' in html
+    assert "Instrument setups" in html and "Cwave" in html
+
+
+def test_moon_spans():
+    """The hours the Moon is up, with rising and setting interpolated between samples."""
+    import numpy as np
+    from astropy.time import Time
+    from obsplan.exporters.nightfig import moon_spans
+    t = Time("2027-03-10T04:00:00") + np.arange(7) * 3600 * __import__("astropy.units", fromlist=["s"]).s
+    hm = lambda x: x.isot[11:16]
+    assert [(hm(a), hm(b)) for a, b in moon_spans(t, [10, 5, -5, -10, -2, 2, 6])] == [("04:00", "05:30"), ("08:30", "10:00")]
+    assert moon_spans(t, [-5] * 7) == [] and [(hm(a), hm(b)) for a, b in moon_spans(t, [5] * 7)] == [("04:00", "10:00")]
 
 
 def test_rubin_on_quick_visibility(client):

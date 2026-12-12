@@ -34,6 +34,8 @@
   .target td.keep, .target td.mono { width: 1%; }      /* names and coordinates take what they need; setup and exposures get the rest */
   .plan td.mono { font-size: 8.5pt; } td.keep { white-space: nowrap; }
   tr { break-inside: avoid; page-break-inside: avoid; }
+  table.setups { break-inside: avoid; page-break-inside: avoid; } .setups th.arm, .setups td.arm { border-left: 1.5px solid #999; padding-left: 10px; }
+  .setups thead tr:first-child th { border-bottom: none; padding-bottom: 0; } .setups th.arm[colspan] { font-size: 9.5pt; color: #222; }
   .lines div { border-bottom: 1px solid #bbb; height: 22px; }
   pre { font-size: 8.5pt; white-space: pre; overflow: hidden; border: 1px solid #ccc; padding: 6px; }
   .pagebreak { break-before: page; }
@@ -72,6 +74,20 @@
   {% endfor %}
   </tbody>
 </table>
+
+{% if d.setups %}
+<h2>Instrument setups</h2>
+<table class="setups">
+  <thead><tr><th rowspan="2">Setup</th><th rowspan="2">Slicer</th><th rowspan="2">Binning</th><th colspan="5" class="arm">Blue</th><th colspan="5" class="arm">Red</th>{% if d.setup_notes %}<th rowspan="2" class="wide">Notes</th>{% endif %}</tr>
+    <tr>{% for arm in ('b', 'r') %}<th class="arm">Grating</th><th title="central wavelength">Cwave</th><th title="peak wavelength">Pwave</th><th>Readout</th><th>Covers (Å)</th>{% endfor %}</tr></thead>
+  <tbody>{% for s in d.setups %}
+    <tr><td class="keep"><b>{{ s.name }}</b></td><td>{{ s.slicer }}</td><td class="mono">{{ s.binning }}</td>
+      {% for a in (s.blue, s.red) %}<td class="arm"><b>{{ a.grating or '—' }}</b></td><td class="mono">{{ a.cwave }}</td><td class="mono">{{ a.pwave }}</td><td class="keep">{{ a.readout }}</td><td class="mono">{{ a.band }}</td>{% endfor %}
+      {% if d.setup_notes %}<td class="notes">{{ s.notes }}{% for o in s.other %}<div>{{ o }}</div>{% endfor %}</td>{% endif %}</tr>
+    {% if s.other and not d.setup_notes %}<tr class="switch"><td></td><td colspan="12">{{ s.other|join(' · ') }}</td></tr>{% endif %}
+  {% endfor %}</tbody>
+</table>
+{% endif %}
 
 {% if d.targets %}
 <h2 class="pagebreak">Targets</h2>

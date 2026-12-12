@@ -12,6 +12,25 @@ import re
 import numpy as np
 
 STD_COLOR, CAL_COLOR = "#b8860b", "#8a8f98"
+MOON_COLOR = "#e0a800"
+
+
+def moon_spans(times, moon_alt) -> list[tuple]:
+    """When the Moon is above the horizon: ``[(start, end), ...]`` as astropy Times, the rising and setting
+    interpolated between samples."""
+    jd, a, out = times.jd, np.asarray(moon_alt, dtype=float), []
+    from astropy.time import Time
+    cross = lambda i: jd[i] + (jd[i + 1] - jd[i]) * (0 - a[i]) / (a[i + 1] - a[i])
+    start = jd[0] if a[0] > 0 else None
+    for i in range(len(a) - 1):
+        if a[i] <= 0 < a[i + 1]:
+            start = cross(i)
+        elif a[i] > 0 >= a[i + 1] and start is not None:
+            out.append((start, cross(i)))
+            start = None
+    if start is not None:
+        out.append((start, jd[-1]))
+    return [(Time(s, format="jd"), Time(e, format="jd")) for s, e in out]
 CYCLE = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#17becf", "#8c564b", "#e377c2"]
 
 
@@ -52,6 +71,21 @@ def night_figure(vis, blocks: list[dict], window: dict, max_airmass: float | Non
             for t, ls in ((nt.sunset, "-"), (nt.nautical[0], "--"), (nt.astronomical[0], ":"), (nt.astronomical[1], ":"),
                           (nt.nautical[1], "--"), (nt.sunrise, "-")):
                 a.axvline(x(t), color="#555", lw=0.7, ls=ls)
+        # the Moon above the horizon: a yellow tint over that part of the night (stronger for a fuller Moon), a bar
+        # along the top of the timeline, and when it rises or sets
+        illum = float(nt.moon_illumination)
+        for m0, m1 in moon_spans(vis.times, vis.moon_alt):
+            a0, a1 = max(x(m0), x0), min(x(m1), x1)
+            if a1 <= a0:
+                continue
+            for a in (top, ax):
+                a.axvspan(a0, a1, color=MOON_COLOR, alpha=0.10 + 0.22 * illum, lw=0)
+            top.axvspan(a0, a1, ymin=0.93, ymax=1.0, color=MOON_COLOR, alpha=0.95, lw=0)
+            rises, sets = x(m0) > x0 + 1e-6, x(m1) < x1 - 1e-6
+            what = (f"Moon up {hm(m0)}–{hm(m1)}" if rises and sets else f"Moon rises {hm(m0)}" if rises
+                    else f"Moon sets {hm(m1)}" if sets else "Moon up all night") + f" · {round(illum * 100)}%"
+            ax.annotate(what, ((a0 + a1) / 2, 0), xycoords=("data", "axes fraction"), xytext=(0, 4), textcoords="offset points",
+                        ha="center", va="bottom", fontsize=7.5, color="#8a6500")
         # sunset, twilights and sunrise, named with their times above the timeline (18 deg a line higher, so they never collide)
         for t, name, up, ha in ((nt.sunset, "sunset", 0, "right"), (nt.nautical[0], "12°", 0, "center"), (nt.astronomical[0], "18°", 1, "center"),
                                 (nt.astronomical[1], "18°", 1, "center"), (nt.nautical[1], "12°", 0, "center"), (nt.sunrise, "sunrise", 0, "left")):

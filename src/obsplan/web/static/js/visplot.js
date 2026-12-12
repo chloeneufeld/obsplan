@@ -6,15 +6,40 @@
   const amAlt = (X) => 90 - (Math.acos(1 / X) * 180) / Math.PI;
   const altAm = (e) => 1 / Math.cos(((90 - e) * Math.PI) / 180);
 
+  // How the night is shaded, the same on the Schedule timeline and in the plot: daylight strongest, then the
+  // twilights in steps (sunset -> 6 -> 12 -> 18 deg), and nothing when it is dark.  [[from, to, opacity], ...] (ISO UTC).
+  // On the dark theme the shading is a lighter wash (daylight brightest), so it stands out from the panel as the grey
+  // does on the printed plan; on the light theme it is a darker one.
+  OP.skyColor = () => (OP.theme() === "light" ? "#1c2a4a" : "#9fb4dc");
+  OP.skyBands = function (v) {
+    const n = v.night, s = OP.theme() === "light" ? 0.16 : 0.30, t0 = v.times_utc[0], t1 = v.times_utc[v.times_utc.length - 1];
+    return [[t0, n.sunset.utc, s], [n.sunset.utc, n.civil[0].utc, s * 0.72], [n.civil[0].utc, n.nautical[0].utc, s * 0.48], [n.nautical[0].utc, n.astronomical[0].utc, s * 0.24],
+            [n.astronomical[1].utc, n.nautical[1].utc, s * 0.24], [n.nautical[1].utc, n.civil[1].utc, s * 0.48], [n.civil[1].utc, n.sunrise.utc, s * 0.72], [n.sunrise.utc, t1, s]];
+  };
+  // When the Moon is above the horizon: [[from, to], ...] (ISO UTC), the crossings interpolated between samples.
+  OP.moonSpans = function (v) {
+    const t = v.times_utc.map((x) => Date.parse(x)), a = v.moon_alt || [], out = [];
+    const iso = (ms) => new Date(ms).toISOString().slice(0, 19) + "Z";
+    const cross = (i) => t[i] + ((t[i + 1] - t[i]) * (0 - a[i])) / (a[i + 1] - a[i]);
+    let start = a[0] > 0 ? t[0] : null;
+    for (let i = 0; i < a.length - 1; i++) {
+      if (a[i] <= 0 && a[i + 1] > 0) start = cross(i);
+      else if (a[i] > 0 && a[i + 1] <= 0 && start != null) { out.push([iso(start), iso(cross(i))]); start = null; }
+    }
+    if (start != null) out.push([iso(start), v.times_utc[t.length - 1]]);
+    return out;
+  };
+  // The tint laid over the night while the Moon is up: stronger for a fuller Moon.
+  OP.moonTint = (v) => ({ color: OP.theme() === "light" ? "#c99700" : "#f3dc8c", opacity: (OP.theme() === "light" ? 0.07 : 0.06) + 0.16 * ((v.night && v.night.moon_illumination) || 0) });
+
   OP.visShapes = function (v, o) {
     const n = v.night, L = (iso) => OP.zoneISO(iso), alt = o.mode === "altitude";
     const x0 = L(v.times_utc[0]), x1 = L(v.times_utc[v.times_utc.length - 1]);
     const sh = [];
     // darkness: shaded bands (sunset -> 6 -> 12 -> 18 deg) with labelled lines at each twilight
-    const band = (a, b, op) => sh.push({ type: "rect", xref: "x", yref: "paper", x0: a, x1: b, y0: 0, y1: 1, fillcolor: OP.theme() === "light" ? "#1c2a4a" : "#000", opacity: op, line: { width: 0 }, layer: "below" });
-    const shade = OP.theme() === "light" ? 0.1 : 0.42;
-    band(x0, L(n.civil[0].utc), shade); band(L(n.civil[0].utc), L(n.nautical[0].utc), shade * 0.7); band(L(n.nautical[0].utc), L(n.astronomical[0].utc), shade * 0.4);
-    band(L(n.astronomical[1].utc), L(n.nautical[1].utc), shade * 0.4); band(L(n.nautical[1].utc), L(n.civil[1].utc), shade * 0.7); band(L(n.civil[1].utc), x1, shade);
+    const band = (a, b, op, color) => sh.push({ type: "rect", xref: "x", yref: "paper", x0: a, x1: b, y0: 0, y1: 1, fillcolor: color || OP.skyColor(), opacity: op, line: { width: 0 }, layer: "below" });
+    for (const [a, b, op] of OP.skyBands(v)) band(L(a), L(b), op);
+    if (o.moon !== false) { const m = OP.moonTint(v); for (const [a, b] of OP.moonSpans(v)) band(L(a), L(b), m.opacity, m.color); }
     if (o.twilight !== false) {
       const vl = (t, col, w, dash) => t && sh.push({ type: "line", xref: "x", yref: "paper", x0: L(t.utc), x1: L(t.utc), y0: 0, y1: 0.95,
         line: { color: OP.css(col), width: w, dash }, opacity: 0.8 });
