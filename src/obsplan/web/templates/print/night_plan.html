@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
 <title>{{ d.run.name }} · Night {{ d.night_index }} · {{ d.night.date }}</title>
 <style>
-  @page { size: letter landscape; margin: 11mm; }
+  @page { size: letter landscape; margin: 10mm; }
   body { font: 10.5pt -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #111; margin: 0 auto; max-width: 1100px; padding: 16px; }
   h1 { font-size: 17pt; margin: 0 0 2px; } h2 { font-size: 12pt; margin: 18px 0 6px; border-bottom: 1px solid #999; padding-bottom: 2px; }
   h3 { font-size: 11.5pt; margin: 0 0 4px; } h3 .mono { font-weight: 400; margin-left: 8px; }
@@ -20,11 +20,20 @@
   .switch td { color: #555; font-size: 9pt; border-bottom: 1px dashed #bbb; padding: 2px 6px; }
   .warn { color: #a03000; font-size: 9pt; }
   .warn div + div { margin-top: 4px; }
-  th.wide { width: 26%; } th.warncol { width: 19%; }      /* room to read (and write) notes */
+  th.wide { width: 26%; } th.warncol { width: 17%; }      /* room to read (and write) notes */
   .notes { white-space: pre-wrap; }
-  .target { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 16px; margin: 0 0 16px; padding-top: 10px; border-top: 1px solid #999; break-inside: avoid; }
-  .target img { width: 100%; border: 1px solid #ccc; display: block; }
-  .target .when { margin-bottom: 4px; }
+  /* A target: its name, window and notes with the finding chart beside them, kept together as one piece that a
+     page break cannot cut; then its pointings across the full width of the page.  (A table beside the chart cannot
+     be relied on when browsers make the PDF: it ran under the chart, and the chart was cut in two.) */
+  .target { margin: 0 0 18px; padding-top: 10px; border-top: 1px solid #999; }
+  table.head { break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; margin-bottom: 6px; }
+  table.head td { border: none; padding: 0; vertical-align: top; }
+  table.head td.chart { width: 250px; padding-left: 16px; }
+  table.head img { width: 250px; border: 1px solid #ccc; display: block; }
+  .target .when { margin-bottom: 6px; }
+  .target td.keep, .target td.mono { width: 1%; }      /* names and coordinates take what they need; setup and exposures get the rest */
+  .plan td.mono { font-size: 8.5pt; } td.keep { white-space: nowrap; }
+  tr { break-inside: avoid; page-break-inside: avoid; }
   .lines div { border-bottom: 1px solid #bbb; height: 22px; }
   pre { font-size: 8.5pt; white-space: pre; overflow: hidden; border: 1px solid #ccc; padding: 6px; }
   .pagebreak { break-before: page; }
@@ -45,7 +54,7 @@
 </table>
 
 <h2>Plan</h2>
-<table>
+<table class="plan">
   <thead><tr><th></th>{% for z in d.zones %}<th>{{ z }}</th>{% endfor %}<th>Target</th><th>Setup</th><th>Airmass</th><th class="wide">Notes</th>{% if d.any_warnings %}<th class="warncol">Warnings</th>{% endif %}</tr></thead>
   <tbody>
   {% for r in d.rows %}
@@ -53,8 +62,8 @@
     <tr class="{{ 'done' if r.status == 'done' else '' }}">
       <td><span class="chk"></span></td>
       {% for t in r.times %}<td class="mono">{{ t }}</td>{% endfor %}
-      <td><b>{{ r.label }}</b>{% if r.kind != 'science' %} <span class="kind">{{ r.kind }}</span>{% endif %}</td>
-      <td>{{ r.config }}</td><td class="mono">{{ r.airmass }}</td>
+      <td class="keep"><b>{{ r.label }}</b>{% if r.kind != 'science' %}<div class="kind">{{ r.kind }}</div>{% endif %}</td>
+      <td class="keep">{% for c in r.config.split(' → ') %}<div>{{ c }}{% if not loop.last %} →{% endif %}</div>{% endfor %}</td><td class="mono">{{ r.airmass }}</td>
       <td class="notes">{{ r.notes }}</td>
       {% if d.any_warnings %}<td class="warn">{% for w in r.warnings %}<div>{{ w }}</div>{% endfor %}</td>{% endif %}
     </tr>
@@ -68,25 +77,25 @@
 <h2 class="pagebreak">Targets</h2>
 {% for t in d.targets %}
 <div class="target">
-  <div>
-    <h3>{{ t.name }}<span class="mono">{{ t.ra }} {{ t.dec }}</span></h3>
-    <div class="when mono">{{ t.windows|join(', ') }} {{ d.zones[0] }}</div>
-    {% if t.notes %}<div class="notes" style="margin-bottom:6px">{{ t.notes }}</div>{% endif %}
-    {% if t.pointings %}
-    <table>
-      <thead><tr><th></th><th>Pointing</th><th>RA</th><th>Dec</th><th>PA</th><th>Setup</th><th>Exposures</th>{% if t.has_notes %}<th class="wide">Notes</th>{% endif %}</tr></thead>
-      <tbody>{% for q in t.pointings %}
-        <tr><td><span class="chk"></span></td><td><b>{{ q.name }}</b>{% if q.role != 'science' %} <span class="kind">{{ q.role }}</span>{% endif %}</td>
-          <td class="mono">{{ q.ra_s }}</td><td class="mono">{{ q.dec_s }}</td>
-          <td class="mono">{% if q.pa is not none %}{{ "%.1f"|format(q.pa) }}°{% endif %}</td>
-          <td>{{ q.configuration_name or '' }}</td>
-          <td>{% if q.same_as %}same as {{ q.same_as }}{% elif q.steps %}{% for s in q.steps %}<div>{{ s }}</div>{% endfor %}{% else %}{{ q.exposure_summary or q.recipe_name or '' }}{% endif %}</td>
-          {% if t.has_notes %}<td class="notes">{{ q.notes }}</td>{% endif %}</tr>
-      {% endfor %}</tbody>
-    </table>
-    {% endif %}
-  </div>
-  <div><img src="/api/targets/{{ t.id }}/chart.png" alt="finding chart for {{ t.name }}"></div>
+  <table class="head"><tr>
+    <td><h3>{{ t.name }}<span class="mono">{{ t.ra }} {{ t.dec }}</span></h3>
+      <div class="when mono">{{ t.windows|join(', ') }} {{ d.zones[0] }}</div>
+      {% if t.notes %}<div class="notes">{{ t.notes }}</div>{% endif %}</td>
+    <td class="chart"><img src="/api/targets/{{ t.id }}/chart.png" alt="finding chart for {{ t.name }}"></td>
+  </tr></table>
+  {% if t.pointings %}
+  <table>
+    <thead><tr><th></th><th>Pointing</th><th>RA</th><th>Dec</th><th>PA</th><th>Setup</th><th>Exposures</th>{% if t.has_notes %}<th class="wide">Notes</th>{% endif %}</tr></thead>
+    <tbody>{% for q in t.pointings %}
+      <tr><td><span class="chk"></span></td><td class="keep"><b>{{ q.name }}</b>{% if q.role != 'science' %} <span class="kind">{{ q.role }}</span>{% endif %}</td>
+        <td class="mono">{{ q.ra_s }}</td><td class="mono">{{ q.dec_s }}</td>
+        <td class="mono">{% if q.pa is not none %}{{ "%.1f"|format(q.pa) }}°{% endif %}</td>
+        <td>{{ (q.configuration_name or '')|replace('_', '_\u200b') }}</td>
+        <td>{% if q.same_as %}same as {{ q.same_as }}{% elif q.steps %}{% for s in q.steps %}<div>{{ s }}</div>{% endfor %}{% else %}{{ q.exposure_summary or q.recipe_name or '' }}{% endif %}</td>
+        {% if t.has_notes %}<td class="notes">{{ q.notes }}</td>{% endif %}</tr>
+    {% endfor %}</tbody>
+  </table>
+  {% endif %}
 </div>
 {% endfor %}
 {% endif %}

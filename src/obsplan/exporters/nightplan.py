@@ -25,6 +25,13 @@ def _fmt(t: Time, tz) -> str:
     return t.to_datetime(timezone=dt.timezone.utc).astimezone(tz).strftime("%H:%M")
 
 
+def _brief(issue: dict, b: dict, tz) -> str:
+    """A validation message as it is printed: times in the site's zone, and the short-window warning in a few words."""
+    if issue.get("code") == "short" and b.get("needed_s"):
+        return f"window short: pointings need about {round(b['needed_s'] / 60)} min"
+    return _TOKEN.sub(lambda m: _fmt(Time(m.group(1)), tz), issue["message"])
+
+
 def _zone(name):
     """A time zone by IANA name, or ``None`` when it is missing or unknown."""
     from zoneinfo import ZoneInfo
@@ -72,7 +79,7 @@ def night_plan(p, run_id, night_id, schedule_id=None, tz_name: str | None = None
                    airmass=" → ".join(f"{a:.2f}" for a in (am0, am1) if a is not None),
                    notes=b.get("notes") or "", target_id=b.get("target_id"),
                    switches=[f"{x['from_name']} → {x['to_name']}" for x in before.get(b["id"], [])],
-                   warnings=[_TOKEN.sub(lambda m: _fmt(Time(m.group(1)), tz), i["message"]) for i in val["blocks"].get(b["id"], [])])
+                   warnings=[_brief(i, b, tz) for i in val["blocks"].get(b["id"], [])])
         rows.append(row)
         if b.get("target_id") and b["kind"] == "science":
             t = targets.get(b["target_id"])
