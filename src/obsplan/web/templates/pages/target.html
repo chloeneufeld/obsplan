@@ -210,11 +210,7 @@
           <label class="inline"><input type="checkbox" x-model="layers.slices">Slices</label>
           <label class="inline"><input type="checkbox" x-model="layers.others">Other targets' pointings</label>
           <label class="inline" x-show="survey!=='galex' && !ownName()">Stretch <input type="range" min="4" max="60" x-model.number="qval" @change="loadImage()"></label>
-          <template x-if="ownName()"><div style="display:grid;gap:6px">
-            <label class="inline">Scale <select x-model="ownView.stretch" @change="setOwnView()"><option value="asinh">asinh</option><option value="log">log</option><option value="sqrt">square root</option><option value="linear">linear</option></select></label>
-            <label class="inline" title="Pixels brighter than this percentile are shown white">White at <input type="range" min="90" max="100" step="0.1" x-model.number="ownView.pmax" @change="setOwnView()"><span class="faint small" x-text="ownView.pmax + '%'"></span></label>
-            <button class="sm danger" @click="removeOwn()" x-text="ownIsLinked() ? 'Unlink this image' : 'Remove this image'"></button>
-          </div></template>
+          <button class="sm danger" x-show="ownName()" @click="removeOwn()" x-text="ownIsLinked() ? 'Unlink this image' : 'Remove this image'"></button>
         </div></details>
       <span class="grow"></span>
       <details class="pop" x-data @click.outside="$el.open = false"><summary class="btn sm" title="Mouse and keyboard">?</summary>
@@ -229,6 +225,29 @@
           <span><kbd>T</kbd> <kbd>N</kbd> <kbd>P</kbd></span><span>switch · next · previous target</span>
           <span><kbd>Esc</kbd></span><span>close the pointing</span>
         </div></details>
+    </div>
+    <!-- your own image: scale, levels and colors are applied in the browser; a cube also gets its planes -->
+    <div class="imgbar" x-show="ownName() && img.wcs" x-cloak>
+      <div class="row">
+        <label class="inline">Scale <select x-model="ownView.stretch" @change="setOwnView()"><option value="asinh">asinh</option><option value="log">log</option><option value="sqrt">square root</option><option value="linear">linear</option></select></label>
+        <label class="inline" title="Pixels fainter than this percentile of the view are shown at the dark end">Black <input type="range" min="0" max="90" step="0.5" x-model.number="ownView.pmin" @input="setOwnView(true)" @change="setOwnView()"><span class="faint small num" x-text="ownView.pmin + '%'"></span></label>
+        <label class="inline" title="Pixels brighter than this percentile of the view are shown at the bright end">White <input type="range" min="90" max="100" step="0.05" x-model.number="ownView.pmax" @input="setOwnView(true)" @change="setOwnView()"><span class="faint small num" x-text="ownView.pmax + '%'"></span></label>
+        <label class="inline">Colors <select x-model="ownView.cmap" @change="setOwnView(false, true)"><template x-for="m in OP.pix.maps"><option :value="m" x-text="m" :selected="m===ownView.cmap"></option></template></select></label>
+        <label class="inline" title="Keep the black and white values as they are while you change planes or move the field, instead of setting them again from the percentiles. Moving Black or White sets them afresh."><input type="checkbox" x-model="ownView.lock" @change="setOwnView(false, true)"> lock levels</label>
+        <span class="faint small mono" x-text="levelText()" title="the values shown as black and white"></span>
+        <span class="faint small" x-show="imgBusy">reading…</span>
+      </div>
+      <template x-if="img.cube && curPlanes()"><div class="row">
+        <span class="muted small">Planes</span>
+        <button class="sm" @click="stepPlane(-1)" title="one plane back">◀</button>
+        <label class="inline">from <input type="range" min="0" :max="img.cube.planes - 1" step="1" :value="curPlanes().p0" @input="setPlanes({p0: +$event.target.value})"></label>
+        <label class="inline">to <input type="range" min="0" :max="img.cube.planes - 1" step="1" :value="curPlanes().p1" @input="setPlanes({p1: +$event.target.value})"></label>
+        <button class="sm" @click="stepPlane(1)" title="one plane forward">▶</button>
+        <button class="sm" @click="onePlane()" :disabled="curPlanes().p0===curPlanes().p1" title="show the single plane at “from”">Single</button>
+        <button class="sm" @click="allPlanes()" title="the whole cube">All</button>
+        <label class="inline" x-show="curPlanes().p1 > curPlanes().p0" title="how the planes in the range are combined">as <select :value="curPlanes().how" @change="setPlanes({how: $event.target.value})"><option value="mean">mean</option><option value="sum">sum</option><option value="median">median</option><option value="max">maximum</option></select></label>
+        <span class="small mono" x-text="planeText()"></span>
+      </div></template>
     </div>
     <div class="viewer" x-ref="viewer" @wheel.prevent="wheel($event)">
       <svg x-ref="svg" :view-box.camel="`${vb.x} ${vb.y} ${vb.w} ${vb.h}`" @mousedown="down($event)" @mousemove="move($event)" @mouseup="up($event)" @mouseleave="up($event)"
@@ -385,4 +404,5 @@
 </div>
 {% endblock %}
 {% block scripts %}<script>OP.target = {{ target | tojson }};</script>
+<script src="/static/js/pixels.js?v={{ asset_v }}"></script>
 <script src="/static/js/target.js?v={{ asset_v }}"></script>{% endblock %}

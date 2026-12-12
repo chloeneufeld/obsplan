@@ -19,7 +19,8 @@ from astropy.io import fits
 from astropy.wcs import WCS, FITSFixedWarning
 
 EXTS = (".fits", ".fit", ".fts", ".fits.gz", ".fits.fz", ".fz")
-MAX_PLANES = 40                # a cube is shown as the median of at most this many planes, spread evenly
+MAX_PLANES = 40                # at most this many planes of a cube are read for one picture, spread evenly over the range
+COMBINE = ("mean", "sum", "median", "max")
 
 
 def images_dir(data_dir: Path, target_id: int) -> Path:
@@ -81,8 +82,43 @@ def _read(h, index):
     return out
 
 
-def _plane(h, xax, yax, ys, xs):
-    """A 2-D sky image for the given y and x slices; a cube is collapsed to the median of a sample of planes."""
+def _plane_axis(shape, xax, yax):
+    """The numpy axis along which a cube has its planes (the longest axis that is not on the sky), or ``None``."""
+    other = [i for i in range(len(shape)) if i not in (xax, yax) and shape[i] > 1]
+    return max(other, key=lambda i: shape[i]) if other else None
+
+
+def cube_axis(h, xax, yax) -> dict | None:
+    """For a cube: the number of planes and what the plane axis measures, from the header (a linear axis:
+    value of plane i = ``first + i * step``).  Velocities are given in km/s and wavelengths in Å."""
+    ax = _plane_axis(h.shape, xax, yax)
+    if ax is None:
+        return None
+    k, hd = len(h.shape) - ax, h.header                      # FITS axis number
+    ctype, unit = str(hd.get(f"CTYPE{k}", "")).strip(), str(hd.get(f"CUNIT{k}", "")).strip()
+    step = hd.get(f"CDELT{k}", hd.get(f"CD{k}_{k}"))
+    out = dict(planes=int(h.shape[ax]), ctype=ctype, label="", unit="", first=None, step=None)
+    if step in (None, 0) or hd.get(f"CRVAL{k}") is None:
+        return out
+    first = float(hd[f"CRVAL{k}"]) + (1 - float(hd.get(f"CRPIX{k}", 1))) * float(step)
+    step, kind = float(step), ctype.split("-")[0].upper()
+    scale = {"m/s": 1e-3, "m s-1": 1e-3, "m": 1e10, "nm": 10.0, "um": 1e4}.get(unit.lower() if unit != "m" else "m")
+    if kind in ("VOPT", "VRAD", "VELO", "VELOCITY", "FELO") and scale == 1e-3:
+        first, step, unit = first * 1e-3, step * 1e-3, "km/s"
+    elif kind in ("WAVE", "AWAV", "LAMBDA") and scale and scale != 1e-3:
+        first, step, unit = first * scale, step * scale, "Å"
+    elif unit.lower() in ("angstrom", "angstroms"):
+        unit = "Å"
+    label = {"VOPT": "v", "VRAD": "v", "VELO": "v", "VELOCITY": "v", "FELO": "v", "WAVE": "λ", "AWAV": "λ", "LAMBDA": "λ",
+             "FREQ": "ν"}.get(kind, ctype or "")
+    out.update(label=label, unit=unit, first=first, step=step)
+    return out
+
+
+def _plane(h, xax, yax, ys, xs, planes=None, how="mean"):
+    """A 2-D sky image for the given y and x slices.  Of a cube: ``planes=(first, last)`` (0-based, inclusive)
+    combined with ``how`` (mean, sum, median or max); a single plane is returned as it is.  Without ``planes`` the
+    whole cube is collapsed to its median.  At most MAX_PLANES planes are read, spread evenly over the range."""
     shape = h.shape
     other = [i for i in range(len(shape)) if i not in (xax, yax)]
 
@@ -96,10 +132,35 @@ def _plane(h, xax, yax, ys, xs):
         return at({})
     long_ax = max(other, key=lambda i: shape[i])
     mid = {i: shape[i] // 2 for i in other if i != long_ax}
-    picks = np.unique(np.linspace(0, shape[long_ax] - 1, min(shape[long_ax], MAX_PLANES)).astype(int))
+    n = shape[long_ax]
+    if planes is None:
+        p0, p1, how = 0, n - 1, "median"
+    else:
+        p0, p1 = sorted(min(max(int(v), 0), n - 1) for v in planes)
+    picks = np.unique(np.linspace(p0, p1, min(p1 - p0 + 1, MAX_PLANES)).astype(int))
+    if len(picks) == 1:
+        return at({**mid, long_ax: picks[0]})
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
-        return np.nanmedian(np.stack([at({**mid, long_ax: k}) for k in picks]), axis=0)
+        if how == "median":
+            return np.nanmedian(np.stack([at({**mid, long_ax: k}) for k in picks]), axis=0)
+        acc = cnt = None                                   # one plane in memory at a time
+        for k in picks:
+            a = at({**mid, long_ax: k})
+            ok = np.isfinite(a)
+            if acc is None:
+                acc = np.where(ok, a, -np.inf if how == "max" else 0).astype(np.float32)
+                cnt = ok.astype(np.int32)
+            elif how == "max":
+                np.maximum(acc, np.where(ok, a, -np.inf), out=acc)
+                cnt += ok
+            else:
+                acc += np.where(ok, a, 0)
+                cnt += ok
+        if how == "max":
+            return np.where(cnt > 0, acc, np.nan).astype(np.float32)
+        mean = np.where(cnt > 0, acc / np.maximum(cnt, 1), np.nan).astype(np.float32)
+        return mean * np.float32(p1 - p0 + 1) if how == "sum" else mean
 
 
 def load_2d(path) -> tuple[np.ndarray, WCS]:
@@ -116,11 +177,13 @@ def describe(path) -> dict:
     with _open(path) as hl:
         h, w, xax, yax = _sky_hdu(hl)
         nx, ny = h.shape[xax], h.shape[yax]
+        cube = cube_axis(h, xax, yax)
     c = w.pixel_to_world(nx / 2 - 0.5, ny / 2 - 0.5)
     scale = float(np.sqrt(abs(np.linalg.det(w.pixel_scale_matrix))) * 3600)
     st = path.stat()
     return dict(name=path.name, nx=int(nx), ny=int(ny), pixscale_arcsec=round(scale, 4),
-                center_ra=float(c.ra.deg), center_dec=float(c.dec.deg), bytes=st.st_size, modified=int(st.st_mtime))
+                center_ra=float(c.ra.deg), center_dec=float(c.dec.deg), bytes=st.st_size, modified=int(st.st_mtime),
+                cube=cube)
 
 
 # ---------------------------------------------------------------- which images a target has
@@ -272,8 +335,9 @@ def reproject_to(data: np.ndarray, w_in: WCS, w_out: WCS, shape_out) -> np.ndarr
     return _interp(np.asarray(data, dtype=float), py, px, shape_out)
 
 
-def resample(path, w_out: WCS, shape_out) -> np.ndarray:
-    """A file's image on the grid of ``w_out``, reading only the part of the file the view covers.  When the view
+def resample(path, w_out: WCS, shape_out, planes=None, how="mean") -> np.ndarray:
+    """A file's image on the grid of ``w_out``, reading only the part of the file the view covers; of a cube, the
+    planes asked for (see :func:`_plane`).  When the view
     is coarser than the image, every n-th pixel is read, so a wide view of a very large image stays quick.  The
     work is done in bands of rows to keep memory near the size of the picture itself."""
     from scipy.ndimage import map_coordinates
@@ -289,7 +353,7 @@ def resample(path, w_out: WCS, shape_out) -> np.ndarray:
         lx, ly = np.asarray(lx, dtype=float).reshape(cy.shape), np.asarray(ly, dtype=float).reshape(cy.shape)
         if not (np.isfinite(lx).all() and np.isfinite(ly).all()):
             px, py = _grid_in(cel, w_out, shape_out)                 # part of the view is off the projection
-            return _interp(_plane(h, xax, yax, slice(None), slice(None)), py, px, shape_out).astype(np.float32)
+            return _interp(_plane(h, xax, yax, slice(None), slice(None), planes, how), py, px, shape_out).astype(np.float32)
         ok = (lx > -1) & (lx < nx_in) & (ly > -1) & (ly < ny_in)
         if not ok.any() and not _overlaps(lx, ly, nx_in, ny_in):
             return out
@@ -300,7 +364,7 @@ def resample(path, w_out: WCS, shape_out) -> np.ndarray:
         # image pixels per pixel of the view, from neighbouring lattice points
         per_px = float(np.hypot(lx[0, 1] - lx[0, 0], ly[0, 1] - ly[0, 0])) / GRID_STEP
         step = max(1, int(round(per_px)))
-        sub = _plane(h, xax, yax, slice(y0, y1, step), slice(x0, x1, step))
+        sub = _plane(h, xax, yax, slice(y0, y1, step), slice(x0, x1, step), planes, how)
     blank = ~np.isfinite(sub)
     if blank.any():
         good = sub[~blank]

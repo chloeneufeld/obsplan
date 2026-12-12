@@ -189,3 +189,47 @@ def test_own_image_keeps_its_resolution(client, tmp_path):
     wide = c.get(f"/api/targets/{t['id']}/fits/sharp.fits.json?size=1000&pixscale=2.62").json()          # 44' field
     assert wide["wcs"]["nx"] == 4096 and wide["provenance"]["shown_arcsec"] == pytest.approx(2620 / 4096, rel=1e-3)
     c.delete(f"/api/targets/{t['id']}/fits/sharp.fits")
+
+
+def test_cube_planes_and_raw_pixels(client):
+    """A cube: its plane axis is described from the header, any plane or range of planes can be shown, and the
+    page gets the pixel values themselves (it applies scale, levels and colors without asking again)."""
+    import io
+    from astropy.io import fits
+    from astropy.wcs import WCS
+    c, p, rid = client
+    t = p.add_target(rid, "Cube", ra=150.0, dec=2.0)
+    n, k = 60, 16
+    w = WCS(naxis=3)
+    w.wcs.ctype, w.wcs.cunit = ["RA---TAN", "DEC--TAN", "VOPT"], ["deg", "deg", "m/s"]
+    w.wcs.crval, w.wcs.crpix, w.wcs.cdelt = [150.0, 2.0, 750e3], [n / 2 + 0.5, n / 2 + 0.5, 1], [-0.5 / 3600, 0.5 / 3600, 100e3]
+    data = np.stack([np.full((n, n), float(i + 1), dtype=np.float32) for i in range(k)])      # plane i has the value i+1
+    data[3, 28:32, 28:32] = np.nan
+    buf = io.BytesIO()
+    fits.PrimaryHDU(data, header=w.to_header()).writeto(buf)
+    info = c.post(f"/api/targets/{t['id']}/fits", files={"file": ("cube.fits", buf.getvalue(), "application/fits")}).json()
+    cube = info["cube"]
+    assert cube["planes"] == 16 and cube["unit"] == "km/s" and cube["label"] == "v"
+    assert cube["first"] == pytest.approx(750.0) and cube["step"] == pytest.approx(100.0)       # 750 ... 2250 km/s
+    base = f"/api/targets/{t['id']}/fits/cube.fits"
+    meta = c.get(f"{base}.json?size=40&pixscale=0.5").json()
+    assert meta["cube"]["planes"] == 16 and meta["wcs"]["nx"] == 40
+
+    def px(q=""):
+        r = c.get(f"{base}.f32?size=40&pixscale=0.5{q}")
+        assert r.status_code == 200 and r.headers["x-image-shape"] == "40,40"
+        a = np.frombuffer(r.content, dtype="<f4").reshape(40, 40)
+        return a
+    assert np.nanmax(px("&p0=9&p1=9")) == np.nanmin(px("&p0=9&p1=9")) == 10.0                     # one plane
+    assert px("&p0=9")[5, 5] == 10.0                                                          # p1 defaults to p0
+    assert px("&p0=2&p1=5")[5, 5] == pytest.approx(4.5)                                       # mean of 3, 4, 5, 6
+    assert px("&p0=2&p1=5&how=sum")[5, 5] == pytest.approx(18.0)
+    assert px("&p0=2&p1=5&how=max")[5, 5] == 6.0 and px("&p0=2&p1=5&how=median")[5, 5] == pytest.approx(4.5)
+    assert px("&p0=5&p1=2")[5, 5] == pytest.approx(4.5) and px("&p0=14&p1=99")[5, 5] == pytest.approx(15.5)   # any order, clamped
+    assert px()[5, 5] == pytest.approx(8.5)                                                   # no planes given: the whole cube
+    one = px("&p0=3&p1=3")
+    assert np.isnan(one).any() and np.nanmax(one) == 4.0                                        # blank pixels stay blank
+    assert not np.isnan(px("&p0=2&p1=5")).any()                                                 # ... and are skipped in a range
+    assert c.get(f"{base}.png?size=40&pixscale=0.5&p0=1&p1=3").content[:4] == b"\x89PNG"
+    flat = c.post(f"/api/targets/{t['id']}/fits", files={"file": ("flat.fits", _fits_bytes(150.0, 2.0), "application/fits")}).json()
+    assert flat["cube"] is None and c.get(f"/api/targets/{t['id']}/fits/flat.fits.json?size=40").json()["cube"] is None

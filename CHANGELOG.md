@@ -12,6 +12,9 @@
 - Existing plans are converted when a database is opened, after the usual backup in `backups/upgrades`: neighbouring blocks of one target become one window from the first start to the last end, and pointings that were only waiting become one staged target. Run archives from older versions are converted when imported. Each window then covers all of its target's pointings, so a target of which only some pointings were scheduled may now show a short-window warning.
 - Deleting a pointing no longer touches the schedule (the window belongs to the target). Tonight's "Copy starlist lines" copies a line for each pointing of the target; each pointing also has its own button.
 - The flux-standard dialog lets you choose the setup the standard is for.
+- **FITS cubes.** A cube used as a target's image now gets a Planes row above the image: choose one plane and step through them, or a range combined as mean, sum, median or maximum. The plane axis is read from the header and shown with the plane numbers (velocities in km/s, wavelengths in Å). The choice is remembered per file. Only the planes asked for, and only the part of them in view, are read. Until you choose, the whole cube is shown (its median, as before).
+- **Your own images are drawn in the browser.** The server sends the pixel values of the view once; scale, black and white levels and colors are then applied on the page, so the sliders answer as you drag them and nothing goes back to the server. New controls above the image: Black level, color tables (gray, inverted, heat, viridis, magma) and "lock levels", which keeps the black and white values fixed while you step through planes.
+- Schedule: the selected block is drawn on top of its neighbours, so both of its edges can be grabbed where blocks overlap.
 
 ## 0.11.1
 

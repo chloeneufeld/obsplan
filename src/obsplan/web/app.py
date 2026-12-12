@@ -539,19 +539,38 @@ def create_app(db_path: str | None = None) -> FastAPI:
         half = 0.5 * info["pixscale_arcsec"] * (info["nx"] ** 2 + info["ny"] ** 2) ** 0.5 + 0.71 * c.shape[0] * c.pixscale
         warn = [f"{name} does not cover this field (its center is {sep / 60:.1f}′ away)"] if sep > half else []
         return dict(wcs=c.wcs_dict(), provenance=dict(layer="own", name=name, pixscale_arcsec=info["pixscale_arcsec"], shown_arcsec=round(c.pixscale, 4),
-                                                      synthetic=False), warnings=warn)
+                                                      synthetic=False), warnings=warn, cube=info.get("cube"))
+
+    def _own_pixels(tid, name, size, pixscale, ra, dec, p0, p1, how):
+        from ..surveys.custom import COMBINE, describe, resample
+        f = _own_file(tid, name)
+        c = _own_grid(tid, size, pixscale, ra, dec, describe(f)["pixscale_arcsec"])
+        planes = None if p0 is None else (p0, p0 if p1 is None else p1)
+        return resample(f, c.wcs, c.shape, planes, how if how in COMBINE else "mean")
+
+    @app.get("/api/targets/{tid}/fits/{name}.f32")
+    def fits_pixels(tid: int, name: str, size: int = 575, pixscale: float = 0.262, ra: float | None = None,
+                    dec: float | None = None, p0: int | None = None, p1: int | None = None, how: str = "mean",
+                    v: str | None = None):
+        """The pixel values of the image on the grid of fits/{name}.json, as little-endian 32-bit floats, row by row
+        from the bottom (south); blank pixels are NaN.  The page turns them into a picture itself, so changing the
+        scale, levels or colors never comes back here.  Of a cube: planes ``p0``..``p1`` (0-based, inclusive)
+        combined with ``how``; without ``p0`` the whole cube."""
+        import numpy as np
+        arr = _own_pixels(tid, name, size, pixscale, ra, dec, p0, p1, how)
+        return Response(np.ascontiguousarray(arr, dtype="<f4").tobytes(), media_type="application/octet-stream",
+                        headers={"Cache-Control": "max-age=3600" if v else "no-cache",
+                                 "X-Image-Shape": f"{arr.shape[0]},{arr.shape[1]}"})
 
     @app.get("/api/targets/{tid}/fits/{name}.png")
     def fits_png(tid: int, name: str, size: int = 575, pixscale: float = 0.262, ra: float | None = None,
                  dec: float | None = None, stretch: str = "asinh", pmin: float = 1.0, pmax: float = 99.5, cmap: str = "gray",
-                 v: str | None = None):
-        """The image resampled onto the grid of fits/{name}.json; only the part of the file in view is read.
+                 p0: int | None = None, p1: int | None = None, how: str = "mean", v: str | None = None):
+        """The same pixels as fits/{name}.f32, as a finished picture (the page itself uses the .f32 values).
         ``v`` (the file's modification time) makes the address change when the file does, so the browser can keep
         the picture."""
-        from ..surveys.custom import describe, resample, render_png
-        f = _own_file(tid, name)
-        c = _own_grid(tid, size, pixscale, ra, dec, describe(f)["pixscale_arcsec"])
-        arr = resample(f, c.wcs, c.shape)
+        from ..surveys.custom import render_png
+        arr = _own_pixels(tid, name, size, pixscale, ra, dec, p0, p1, how)
         return Response(render_png(arr, stretch, pmin, pmax, cmap), media_type="image/png",
                         headers={"Cache-Control": "max-age=3600" if v else "no-cache"})
 

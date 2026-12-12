@@ -2,7 +2,9 @@
    SVG user units == image pixels (x right, y down; FITS y is flipped). */
 function targetPage() {
   const T = OP.tan;
-  const blank = () => ({ url: null, wcs: null, warnings: [], prov: null });
+  const blank = () => ({ url: null, wcs: null, warnings: [], prov: null, cube: null });
+  // the pixel values of your own image now on screen: kept outside the page's state, which must not wrap 16 million numbers
+  let RAW = null;
   return {
     targets: [], pts: [], configs: [], recipes: [], defn: null, ov: null, sched: {},
     selT: null, selP: null, showL: true,
@@ -15,7 +17,8 @@ function targetPage() {
     mos: { show: false, n_along: 3, n_across: 1, overlap: 2, pa: 0, preview: [] },
     ptEst: null, slLine: "",
     // your own FITS images of this target; shown with the same overlay as a survey image
-    own: [], ownBad: [], ownPath: "", ownBusy: "", ownView: OP.pref("ownView", { stretch: "asinh", pmax: 99.5 }), otherImage: null,
+    own: [], ownBad: [], ownPath: "", ownBusy: "", ownView: Object.assign({ stretch: "asinh", pmin: 1, pmax: 99.5, cmap: "gray", lock: false }, OP.pref("ownView", {})), otherImage: null,
+    cubeSel: OP.pref("cubeSel", {}), levels: null, imgBusy: false,
     reg: { show: false, text: "", file: "", items: [], warnings: [], cfg: null, error: "", busy: false },
     // target-level setup
     newCfg: { show: false, slicer: "medium", name: "" },
@@ -348,17 +351,34 @@ function targetPage() {
       if (own) {
         const f = this.own.find((x) => x.name === own), path = `/api/targets/${t.id}/fits/${encodeURIComponent(own)}`;
         meta = await OP.get(`${path}.json?${grid}`);
-        url = `${path}.png?${grid}&stretch=${this.ownView.stretch}&pmax=${this.ownView.pmax}&v=${f ? f.modified : 0}`;
+        if (gen !== this._gen) return;
+        // the pixel values come once per view (and per choice of planes); the picture is made here, see pixels.js
+        const sel = meta.cube ? this.planeSel(own, meta.cube) : null;
+        const planes = sel ? `&p0=${sel.p0}&p1=${sel.p1}&how=${sel.how}` : "";
+        this.imgBusy = true;
+        let buf;
+        try {
+          const r = await fetch(`${path}.f32?${grid}${planes}&v=${f ? f.modified : 0}`);
+          if (!r.ok) throw new Error(((await r.json().catch(() => ({}))).error || {}).message || r.statusText);
+          buf = await r.arrayBuffer();
+        } catch (e) { if (gen === this._gen) { this.imgBusy = false; OP.toast(`Could not read ${own}: ${e.message}`, "error"); } return; }
+        if (gen !== this._gen || !this.selT || this.selT.id !== t.id) return;
+        this.imgBusy = false;
+        const data = new Float32Array(buf);
+        if (!RAW || RAW.name !== own) this.levels = null;            // another image: its own levels
+        RAW = { name: own, data, nx: meta.wcs.nx, ny: meta.wcs.ny, sorted: OP.pix.sample(data) };
+        url = this.ownPicture();
       } else {
         const qs = `${grid}&survey=${this.survey}`;
         meta = await OP.get(`/api/targets/${t.id}/image.json?${qs}`);
         url = `/api/targets/${t.id}/image.png?${qs}&q=${this.qval}`;
+        RAW = null;
       }
       if (gen !== this._gen || !this.selT || this.selT.id !== t.id) return;     // a newer request superseded this one
       // your own image keeps its own pixel size, so the same field can be more pixels across than the survey image:
       // when switching, the view is rescaled so that it stays on the same piece of sky
       const k = flip && this.img.wcs ? meta.wcs.nx / this.img.wcs.nx : 1;
-      this.img = { wcs: meta.wcs, warnings: meta.warnings, prov: meta.provenance, url, tid: t.id, grid };
+      this.img = { wcs: meta.wcs, warnings: meta.warnings, prov: meta.provenance, url, tid: t.id, grid, cube: meta.cube || null };
       if (!flip) this.fit();
       else if (k !== 1) this.vb = { x: this.vb.x * k, y: this.vb.y * k, w: this.vb.w * k, h: this.vb.h * k };
     },
@@ -409,7 +429,53 @@ function targetPage() {
       await OP.del(`/api/targets/${this.selT.id}/fits/${encodeURIComponent(name)}`);
       this.otherImage = null; this.survey = OP.pref("survey", "auto"); await this.loadOwn(); this.loadImage();
     },
-    setOwnView() { OP.setPref("ownView", this.ownView); this.loadImage(); },
+    // ---- the picture of your own image: made here from the pixel values, so the controls answer at once
+    // black and white levels: percentiles of what is in view; "lock" keeps the values while you step through planes
+    ownLevels() {
+      if (this.ownView.lock && this.levels) return this.levels;
+      const lo = OP.pix.percentile(RAW.sorted, this.ownView.pmin), hi = OP.pix.percentile(RAW.sorted, this.ownView.pmax);
+      return (this.levels = { lo, hi: hi > lo ? hi : lo + 1e-30 });
+    },
+    ownPicture(quick) {
+      const lv = this.ownLevels(), big = Math.max(RAW.nx, RAW.ny);
+      const blob = OP.pix.bmp(RAW.data, RAW.nx, RAW.ny, lv.lo, lv.hi, OP.pix.lut(this.ownView.stretch, this.ownView.cmap), quick ? Math.ceil(big / 1400) : 1, 0x050506);
+      const old = this._blobUrl; this._blobUrl = URL.createObjectURL(blob);
+      if (old) setTimeout(() => URL.revokeObjectURL(old), 2000);
+      return this._blobUrl;
+    },
+    // while a slider moves: a quick picture at reduced size; when it is let go: the full one
+    setOwnView(live, keepLevels) {
+      if (!keepLevels) this.levels = null;
+      if (!live) OP.setPref("ownView", this.ownView);
+      if (RAW && this.ownName() === RAW.name && this.img.url) this.img.url = this.ownPicture(live);
+    },
+    levelText() { const l = this.levels; return l ? `${OP.fmtSig(l.lo)} … ${OP.fmtSig(l.hi)}` : ""; },
+    // ---- cubes: which planes are shown (one, or a range combined)
+    planeSel(name, cube) {
+      const n = cube.planes, s = Object.assign({ p0: 0, p1: n - 1, how: "mean" }, this.cubeSel[name] || {});
+      s.p0 = Math.min(Math.max(+s.p0 || 0, 0), n - 1); s.p1 = Math.min(Math.max(+s.p1 || 0, s.p0), n - 1);
+      return s;
+    },
+    curPlanes() { return this.img.cube && this.ownName() ? this.planeSel(this.ownName(), this.img.cube) : null; },
+    setPlanes(patch) {
+      const name = this.ownName(), c = this.img.cube; if (!name || !c) return;
+      const s = Object.assign(this.curPlanes(), patch);
+      if (patch.p0 != null && s.p1 < s.p0) s.p1 = s.p0;
+      if (patch.p1 != null && s.p0 > s.p1) s.p0 = s.p1;
+      this.cubeSel = Object.assign({}, this.cubeSel, { [name]: s }); OP.setPref("cubeSel", this.cubeSel);
+      clearTimeout(this._planeT); this._planeT = setTimeout(() => this.loadImage(), 60);
+    },
+    // one plane at a time: both ends move together
+    stepPlane(d) { const s = this.curPlanes(), n = this.img.cube.planes, w = s.p1 - s.p0, p0 = Math.min(Math.max(s.p0 + d, 0), n - 1 - w); this.setPlanes({ p0, p1: p0 + w }); },
+    onePlane() { const s = this.curPlanes(); this.setPlanes({ p1: s.p0 }); },
+    allPlanes() { this.setPlanes({ p0: 0, p1: this.img.cube.planes - 1 }); },
+    planeValue(i) { const c = this.img.cube; return c.first == null ? "" : `${c.label ? c.label + " " : ""}${OP.fmtSig(c.first + i * c.step)}${c.unit ? " " + c.unit : ""}`; },
+    planeText() {
+      const s = this.curPlanes(), c = this.img.cube; if (!s) return "";
+      const one = s.p0 === s.p1;
+      return (one ? `plane ${s.p0 + 1} of ${c.planes}` : `planes ${s.p0 + 1}–${s.p1 + 1} of ${c.planes}`) +
+        (c.first == null ? "" : one ? ` · ${this.planeValue(s.p0)}` : ` · ${this.planeValue(s.p0)} – ${this.planeValue(s.p1)}`);
+    },
     showImage(key) {
       if (key === this.survey) return;
       this.otherImage = this.survey; this.survey = key;
@@ -424,7 +490,7 @@ function targetPage() {
     },
     imgSource() {
       const p = this.img.prov; if (!p) return "";
-      if (p.layer === "own") return `${p.name} · ${p.pixscale_arcsec}″/px` + (p.shown_arcsec > p.pixscale_arcsec * 1.05 ? ` (shown at ${p.shown_arcsec.toFixed(2)}″/px; choose a smaller field for full resolution)` : "");
+      if (p.layer === "own") return `${p.name} · ${p.pixscale_arcsec}″/px` + (this.img.cube ? ` · ${this.planeText()}` : "") + (p.shown_arcsec > p.pixscale_arcsec * 1.05 ? ` (shown at ${p.shown_arcsec.toFixed(2)}″/px; choose a smaller field for full resolution)` : "");
       if (p.synthetic) return "no survey image";
       if (p.layer === "galex") return "GALEX FUV+NUV";
       if (p.layer === "sdss") return "SDSS gri";

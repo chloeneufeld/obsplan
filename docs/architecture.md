@@ -36,6 +36,11 @@ SQLite (project/models.py)            File cache (~/.obsplan/cache)
 * Standards, calibrations and buffers are blocks without a target.
 * Databases written before 0.12 scheduled single pointings (`blocks.pointing_id`). `Project._convert_pointing_blocks` merges those into target windows whenever a database is opened or an archive imported; it does nothing once none are left.
 
+## Your own FITS images
+
+* `surveys/custom.py` reads only what a view needs: the part of the file the field covers, every n-th pixel when the view is coarser than the image, and of a cube only the planes asked for (`planes=(first, last)`, combined as mean, sum, median or maximum).
+* The server does not make the picture. `GET /api/targets/{id}/fits/{name}.f32` returns the pixel values on the view's grid as 32-bit floats; `static/js/pixels.js` applies scale, levels and colors in the browser. A change of scale, levels or colors therefore never causes a request; a change of field or planes causes one. (`.png` still exists for the same pixels as a finished picture.)
+
 ## Adding an instrument
 
 Implement the methods in `instruments/base.py` (`footprint`, `validate`, `bands`/`coverage`, `estimate`, `calibrations`, `describe`), add a YAML definition with sources and `verified` flags, and register it in `instruments/get_instrument`. Pages that read the instrument definition (`/api/instruments/{key}`) pick it up.

@@ -235,7 +235,9 @@ function schedPage() {
         if (x >= 0 && x <= W) s += `<line x1="${x}" y1="14" x2="${x}" y2="${H}" stroke="${c("--text")}" stroke-width="1" stroke-dasharray="1 2" opacity="0.7"/>`;
       }
       // blocks: drag the body to move, an edge to change the length
-      for (const bl of this.placed()) {
+      // the selected block is drawn last, so it is on top where blocks overlap and both of its edges can be grabbed
+      const selId = this.selB && this.selB.id;
+      for (const bl of this.placed().sort((x, y) => (x.id === selId) - (y.id === selId))) {
         const bx = this.tx(bl.start_utc), bw = Math.max(this.tx(bl.end_utc) - bx, 2), sel = this.selB && this.selB.id === bl.id;
         const err = this.hasErr(bl), warn = !err && this.issues(bl).length;
         s += `<g class="blk" data-bid="${bl.id}"><rect data-bid="${bl.id}" x="${bx + 0.5}" y="${Y0}" width="${bw - 1}" height="${BH}" rx="5" fill="${OP.color(this.blkColor(bl), c("--sci"))}" opacity="${bl.kind === "buffer" ? 0.5 : 0.9}"

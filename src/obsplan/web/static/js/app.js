@@ -173,6 +173,8 @@
   }
   OP.fmtRA = (deg, prec = 2) => sexa(((deg % 360) + 360) % 360, 15, prec, false);
   OP.fmtDec = (deg, prec = 1) => sexa(deg, 1, prec, true);
+  // a value of any size in about four significant digits (image levels, plane velocities)
+  OP.fmtSig = (v) => { if (v == null || Number.isNaN(v)) return "—"; const a = Math.abs(v); return a !== 0 && (a < 1e-3 || a >= 1e6) ? v.toExponential(2) : String(+v.toPrecision(4)); };
   OP.fmtNum = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v) ? "—" : (+v).toFixed(d));
   OP.fmtDur = (s) => { if (s == null) return "—"; const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}` : `${m}m`; };
   OP.parseSexa = function (s, hours) {
