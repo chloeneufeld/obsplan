@@ -31,3 +31,28 @@ keck2:
     azimuth 185.3 and 332.8 deg, where the telescope meets the Nasmyth deck: targets
     setting in the west are lost earlier than they rise in the east. Guiding is not
     guaranteed for transits above ~85 deg.
+
+rubin:
+  name: Vera C. Rubin Observatory
+  short: Rubin
+  latitude_deg: -30.24463        # 30 14 40.68 S
+  longitude_deg: -70.74942       # 70 44 57.90 W
+  elevation_m: 2647
+  timezone: America/Santiago
+  # Simonyi Survey Telescope mount: operational elevation range 15-86.5 deg (no azimuth-dependent limit).
+  min_elevation_deg: 15.0
+  max_elevation_deg: 86.5
+  default_twilight: nautical
+  instruments: []
+  source: "Rubin Observatory key numbers (site coordinates and altitude)"
+  provenance:
+    - {parameter: "Site: 30 14 40.68 S, 70 44 57.90 W, 2647 m (El Penon, Cerro Pachon)", source_type: official_documentation,
+       status: documented, last_checked: "2026-12-12", applicable: "all", empirical_validation: not_run, uncertainty: "",
+       source: "https://rubinobservatory.org/for-scientists/rubin-101/key-numbers"}
+    - {parameter: "Simonyi Survey Telescope elevation range: 15-86.5 deg", source_type: official_documentation,
+       status: documented, last_checked: "2026-12-12", applicable: "all", empirical_validation: not_run, uncertainty: "",
+       source: "https://rubinobservatory.org/for-scientists/rubin-101/telescopes"}
+  verified: false
+  note: >-
+    For visibility only: there is no Rubin instrument in obsplan. The Simonyi Survey
+    Telescope points between 15 and 86.5 deg elevation.

@@ -47,7 +47,7 @@ function visPage() {
     setMode(m) { this.ymode = m; OP.setPref("visMode", m); this.$nextTick(() => this.plot()); },
     limitNote() {
       const L = this.v.limits; if (!L) return "";
-      return `${this.v.site === "keck2" ? "Keck II" : "Telescope"} pointing limits: ${L.text}. Faded dotted lines: below the limit, not reachable. ▲/▼ mark where a target comes within / goes out of reach.`;
+      return `${this.v.site === "keck2" ? "Keck II" : OP.siteShort || "Telescope"} pointing limits: ${L.text}. Faded dotted lines: below the limit, not reachable. ▲/▼ mark where a target comes within / goes out of reach.`;
     },
     ctxName() { if (quick) return null; const t = (this.v.targets || []).find((x) => x.id === OP.ctx().target_id); return t ? t.name : null; },
     saveText() { OP.setPref("quickTargets", this.text); },
@@ -84,6 +84,9 @@ function visPage() {
     },
     async loadQuick() {
       OP.setPref("quickSite", this.site);
+      // "site time" on this page is the time at the observatory chosen here
+      const s = (window.OP_SITES || []).find((x) => x.key === this.site);
+      if (s && OP.siteZone !== s.timezone) { OP.siteZone = s.timezone; OP.siteLon = s.longitude_deg; OP.siteShort = s.short; Alpine.store("time").site = s.key; }
       const v = await OP.post("/api/visibility", { text: this.text, date: this.currentDate(), site: this.site, max_airmass: this.maxAm,
         twilight: this.twilight, min_moon_sep_deg: this.moonSep });
       this.v = v; if (!v.times_utc) { this.$nextTick(() => this.plot()); return; }

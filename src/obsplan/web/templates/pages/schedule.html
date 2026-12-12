@@ -106,7 +106,7 @@
             <div class="small faint" x-show="OP.timeState().mode!=='utc'" x-text="`${OP.t(selB.start_utc,{zone:'UTC'})}–${OP.t(selB.end_utc,{zone:'UTC'})} UT`"></div>
           </div></template>
           <div class="small muted" style="margin-top:6px" x-show="!selB.start_utc" x-text="`Staged, not on a night yet · suggested length ${OP.fmtDur(selB.duration_s)}` + (upText(selB.target_id) ? ` · ${upText(selB.target_id)}` : '')"></div>
-          <label class="f" style="margin-top:8px" x-show="!selB.target_id && selB.kind!=='standard'">Label<input x-model="selB.label" @change="patch({label: selB.label})"></label>
+          <label class="f" style="margin-top:8px" x-show="!selB.target_id && selB.kind!=='standard'">Label<input :value="selB.label" @input="draft('label', $event.target.value)" @change="flush()" @blur="flush()"></label>
           <label class="f" style="margin-top:8px" x-show="selB.kind==='standard'">Setup<select @change="patch({configuration_id: +$event.target.value || null})">
             <template x-for="c in configs"><option :value="c.id" x-text="c.name" :selected="c.id===selB.effective_configuration_id"></option></template></select></label>
 
@@ -125,7 +125,7 @@
             <div class="faint small" style="margin-top:4px">Exposures are set on the target's pointings and are only listed here as a reminder; they never change the window.</div>
           </div></template>
 
-          <label class="f" style="margin-top:8px">Notes<textarea rows="2" x-model="selB.notes" @change="patch({notes: selB.notes})" style="font-family:var(--font)"></textarea></label>
+          <label class="f" style="margin-top:8px">Notes<textarea rows="2" :value="selB.notes || ''" @input="draft('notes', $event.target.value)" @change="flush()" @blur="flush()" style="font-family:var(--font)"></textarea></label>
           <div class="row" style="margin-top:8px"><label class="inline" x-show="selB.start_utc" title="a locked block cannot be moved or resized, and Close gaps leaves it where it is"><input type="checkbox" x-model="selB.locked" @change="patch({locked: selB.locked})"> locked</label><span class="grow"></span>
             <a class="btn sm ghost" x-show="selB.target_id" :href="`/runs/${OP.runId}/targets/${selB.target_id}`">Open target</a></div>
           <div class="row" style="margin-top:8px">

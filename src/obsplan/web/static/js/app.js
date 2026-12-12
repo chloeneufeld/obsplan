@@ -219,7 +219,8 @@
   const ctxKey = () => "ctx." + (OP.runId || "none");
   OP.ctx = () => (window.Alpine && Alpine.store("ctx")) || OP.pref(ctxKey(), {});
   document.addEventListener("alpine:init", () => {
-    Alpine.store("time", { mode: OP.pref("timeMode", "site"), userZone: OP.pref("userZone", OP.browserZone) });
+    // "site" is set by the quick visibility page when another observatory is chosen there, so times are drawn again
+    Alpine.store("time", { mode: OP.pref("timeMode", "site"), userZone: OP.pref("userZone", OP.browserZone), site: null });
     const saved = OP.pref(ctxKey(), {});
     const nights = OP.runNights || [];
     if (!saved.night_id || !nights.some((n) => n.id === saved.night_id)) saved.night_id = OP.defaultNightId(nights);

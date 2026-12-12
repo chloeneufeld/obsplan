@@ -120,13 +120,13 @@ def create_app(db_path: str | None = None) -> FastAPI:
         return RedirectResponse(f"/runs/{run_id}/overview")
 
     @app.get("/runs/{run_id}/print", response_class=HTMLResponse)
-    def print_night(request: Request, run_id: int, night: int | None = None):
+    def print_night(request: Request, run_id: int, night: int | None = None, tz: str | None = None):
         from ..exporters.nightplan import night_plan
         run = proj.get_run(run_id)
         if not run["nights"]:
             return HTMLResponse("<p>Add an observing night first.</p>")
         nid = night if night and any(n["id"] == night for n in run["nights"]) else run["nights"][0]["id"]
-        return templates.TemplateResponse(request, "print/night_plan.html", dict(d=night_plan(proj, run_id, nid), standalone=False))
+        return templates.TemplateResponse(request, "print/night_plan.html", dict(d=night_plan(proj, run_id, nid, tz_name=tz), tz=tz))
 
     # each target has its own page: details, its instrument setup and exposures, and its fields on the sky
     @app.get("/runs/{run_id}/targets/{target_id}", response_class=HTMLResponse)

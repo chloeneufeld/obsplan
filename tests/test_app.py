@@ -62,14 +62,37 @@ def test_printable_night_plan(client):
     c, p, rid = client
     n = p.get_run(rid)["nights"][0]
     d = night_plan(p, rid, n["id"])
-    assert d["rows"] and d["rows"][0]["start_local"] and d["rows"][0]["start_ut"] and d["starlist"]
+    assert d["zones"] == ["Keck II (HST)", "UT"] and d["starlist"]
+    assert all(len(r["times"]) == 2 and all("–" in t for t in r["times"]) for r in d["rows"])     # every zone: the whole slot
+    assert d["times"]["names"][0] == "Sunset" and [len(r["values"]) for r in d["times"]["rows"]] == [6, 6]
     sci = next(r for r in d["rows"] if r["kind"] == "science")
-    assert sci["ra"] and sci["dec"].startswith(("+", "-")) and sci["minutes"] and sci["needed_min"]
-    t = next(x for x in d["targets"] if x["id"] == sci["target_id"])                 # each target is summarized
+    assert sci["ra"] and sci["dec"].startswith(("+", "-")) and sci["airmass"]
+    assert any(r["warnings"] for r in d["rows"]) and d["any_warnings"]               # warnings are kept apart from notes
+    t = next(x for x in d["targets"] if x["id"] == sci["target_id"])                 # each target with its pointings
     q = next(x for x in t["pointings"] if x["role"] == "science")
-    assert q["configuration_name"] and q["exposure_summary"] and q["minutes"] and t["windows"]
-    html = c.get(f"/runs/{rid}/print?night={n['id']}").text
+    assert q["configuration_name"] and q["exposure_summary"] and t["windows"] == [sci["times"][0]]
+    assert d["figure"].startswith("<svg") and "sunset" in d["figure"] and sci["label"] in d["figure"]   # the night at a glance
+    # a third zone of your choosing; one that matches the site or UT adds nothing
+    d3 = night_plan(p, rid, n["id"], tz_name="America/Chicago", figure=False)
+    assert d3["zones"][2] == "Chicago (CST)" and len(d3["rows"][0]["times"]) == 3 and d3["figure"] == ""
+    hst, ut, chi = (int(x[:2]) for x in d3["rows"][0]["times"])
+    assert (ut - hst) % 24 == 10 and (ut - chi) % 24 == 6
+    for same in ("Pacific/Honolulu", "UTC", "Not/AZone", None):
+        assert len(night_plan(p, rid, n["id"], tz_name=same, figure=False)["zones"]) == 2
+    p.update_target(sci["target_id"], notes="guide star is faint")
+    html = c.get(f"/runs/{rid}/print?night={n['id']}&tz=America/Chicago").text
     assert "Afternoon calibrations" in html and sci["label"] in html and q["name"] in html and q["exposure_summary"] in html
+    assert "guide star is faint" in html and "Chicago (CST)" in html and f"/api/targets/{t['id']}/chart.png" in html
+    assert "LST" not in html and "<th>#</th>" not in html and '<svg class="nightfig"' in html
+
+
+def test_rubin_on_quick_visibility(client):
+    from obsplan.observatories import get_site, list_sites
+    c, _, _ = client
+    assert list_sites() == ["keck2", "rubin"]
+    s = get_site("rubin")
+    assert (s.latitude_deg, s.longitude_deg, s.elevation_m, s.timezone) == (-30.24463, -70.74942, 2647, "America/Santiago")
+    assert "Vera C. Rubin Observatory" in c.get("/visibility").text
 
 
 def test_simple_preset_overhead():

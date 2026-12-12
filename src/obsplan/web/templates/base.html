@@ -33,7 +33,7 @@
     <span class="ctx row" x-data title="Time zone for every time in the app">
       <span class="muted small">Time</span>
       <select :value="$store.time.mode" @change="OP.setTimeMode($event.target.value)">
-        <option value="site" x-text="`{{ site_short }} (${OP.zoneLabel(OP.siteZone)})`"></option>
+        <option value="site" x-text="($store.time.site, `${OP.siteShort || '{{ site_short }}'} (${OP.zoneLabel(OP.siteZone)})`)"></option>
         <option value="utc">UT</option>
         <option value="user" x-text="`Mine (${OP.zoneLabel($store.time.userZone)})`"></option>
       </select>

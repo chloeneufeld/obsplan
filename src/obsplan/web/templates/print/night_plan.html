@@ -2,89 +2,96 @@
 <html lang="en"><head><meta charset="utf-8"><link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
 <title>{{ d.run.name }} · Night {{ d.night_index }} · {{ d.night.date }}</title>
 <style>
-  @page { size: letter landscape; margin: 12mm; }
+  @page { size: letter landscape; margin: 11mm; }
   body { font: 10.5pt -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #111; margin: 0 auto; max-width: 1100px; padding: 16px; }
   h1 { font-size: 17pt; margin: 0 0 2px; } h2 { font-size: 12pt; margin: 18px 0 6px; border-bottom: 1px solid #999; padding-bottom: 2px; }
+  h3 { font-size: 11.5pt; margin: 0 0 4px; } h3 .mono { font-weight: 400; margin-left: 8px; }
   .sub { color: #444; margin-bottom: 8px; }
   table { border-collapse: collapse; width: 100%; }
-  th, td { border-bottom: 1px solid #ccc; padding: 4px 5px; text-align: left; vertical-align: top; }
-  th { font-size: 8.5pt; text-transform: uppercase; color: #555; border-bottom: 1.5px solid #555; }
+  th, td { border-bottom: 1px solid #ccc; padding: 4px 6px; text-align: left; vertical-align: top; }
+  th { font-size: 8.5pt; text-transform: uppercase; color: #555; border-bottom: 1.5px solid #555; white-space: nowrap; }
   td.mono, .mono { font-family: Menlo, Consolas, monospace; font-size: 9.5pt; white-space: nowrap; }
-  .times td { border: none; padding: 1px 10px 1px 0; } .times td:first-child { color: #555; }
+  .nightfig { width: 100%; height: auto; display: block; }
+  table.times { width: auto; margin: 2px 0 0; } .times th, .times td { padding: 2px 14px 2px 0; border-bottom: none; }
+  .times td:first-child { color: #555; } .times th { border-bottom: 1px solid #999; text-transform: none; font-size: 9pt; }
   .chk { width: 14px; height: 14px; border: 1.3px solid #333; display: inline-block; border-radius: 3px; }
   .kind { color: #666; font-size: 9pt; }
   .done td { color: #888; text-decoration: line-through; }
-  .switch td { color: #555; font-size: 9pt; font-style: italic; border-bottom: 1px dashed #bbb; padding: 2px 5px; }
-  .target { margin: 10px 0 14px; break-inside: avoid; } .thead { margin-bottom: 3px; }
+  .switch td { color: #555; font-size: 9pt; border-bottom: 1px dashed #bbb; padding: 2px 6px; }
+  .warn { color: #a03000; font-size: 9pt; }
+  .warn div + div { margin-top: 4px; }
+  th.wide { width: 26%; } th.warncol { width: 19%; }      /* room to read (and write) notes */
+  .notes { white-space: pre-wrap; }
+  .target { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 16px; margin: 0 0 16px; padding-top: 10px; border-top: 1px solid #999; break-inside: avoid; }
+  .target img { width: 100%; border: 1px solid #ccc; display: block; }
+  .target .when { margin-bottom: 4px; }
   .lines div { border-bottom: 1px solid #bbb; height: 22px; }
-  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .charts figure { margin: 0; break-inside: avoid; } .charts img { width: 100%; border: 1px solid #ccc; }
-  .charts figcaption { font-weight: 600; margin-bottom: 3px; }
   pre { font-size: 8.5pt; white-space: pre; overflow: hidden; border: 1px solid #ccc; padding: 6px; }
   .pagebreak { break-before: page; }
-  .noprint { margin-bottom: 12px; } @media print { .noprint { display: none; } body { padding: 0; } }
+  .noprint { margin-bottom: 12px; display: flex; gap: 12px; align-items: center; color: #555; }
+  @media print { .noprint { display: none; } body { padding: 0; max-width: none; } }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
 </style></head>
 <body>
-<div class="noprint"><button onclick="window.print()">Print / save as PDF</button> <span style="color:#666">Landscape works best. Finding charts start on a new page.</span></div>
+<div class="noprint"><button onclick="window.print()">Print / save as PDF</button>
+  <label>Third time zone <select id="tz" onchange="setZone(this.value)"></select></label></div>
 <h1>{{ d.run.name }} · Night {{ d.night_index }} · {{ d.night.date }}</h1>
-<div class="sub">{{ d.site.name }} · {% if d.run.pi %}PI {{ d.run.pi }} · {% endif %}{% if d.run.observers %}Observers {{ d.run.observers }} · {% endif %}{{ d.scheduled_h }} h scheduled · Moon {{ d.moon_pct }}% · LST at midnight {{ "%.2f"|format(d.lst_midnight) }} h</div>
-<table class="times" style="width:auto"><tr>
-  <td>Sunset</td><td class="mono">{{ d.times.sunset.local }} ({{ d.times.sunset.ut }} UT)</td>
-  <td>12° twilight ends</td><td class="mono">{{ d.times.nautical_end.local }} ({{ d.times.nautical_end.ut }} UT)</td>
-  <td>18°</td><td class="mono">{{ d.times.astro_end.local }}–{{ d.times.astro_start.local }}</td>
-  <td>12° twilight starts</td><td class="mono">{{ d.times.nautical_start.local }} ({{ d.times.nautical_start.ut }} UT)</td>
-  <td>Sunrise</td><td class="mono">{{ d.times.sunrise.local }}</td></tr></table>
+<div class="sub">{{ d.site.name }}{% if d.run.pi %} · PI {{ d.run.pi }}{% endif %}{% if d.run.observers %} · Observers {{ d.run.observers }}{% endif %} · Moon {{ d.moon_pct }}%</div>
 
-<h2>Plan ({{ d.tz_label }} and UT)</h2>
+{{ d.figure|safe }}
+<table class="times">
+  <tr><th></th>{% for n in d.times.names %}<th>{{ n }}</th>{% endfor %}</tr>
+  {% for r in d.times.rows %}<tr><td>{{ r.label }}</td>{% for v in r["values"] %}<td class="mono">{{ v }}</td>{% endfor %}</tr>{% endfor %}
+</table>
+
+<h2>Plan</h2>
 <table>
-  <thead><tr><th></th><th>#</th><th>{{ d.site.short }}</th><th>UT</th><th>LST</th><th>Target</th><th>RA</th><th>Dec</th><th>Setup</th><th>Pointings</th><th title="length of the window / what the pointings need with overheads">Window</th><th>Airmass</th><th>Notes</th></tr></thead>
+  <thead><tr><th></th>{% for z in d.zones %}<th>{{ z }}</th>{% endfor %}<th>Target</th><th>Setup</th><th>Airmass</th><th class="wide">Notes</th>{% if d.any_warnings %}<th class="warncol">Warnings</th>{% endif %}</tr></thead>
   <tbody>
   {% for r in d.rows %}
-    {% for sw in r.switches %}<tr class="switch"><td></td><td></td><td colspan="11">Setup change: {{ sw }}</td></tr>{% endfor %}
+    {% for sw in r.switches %}<tr class="switch"><td></td><td colspan="{{ d.zones|length + 4 + (1 if d.any_warnings else 0) }}">Change setup: {{ sw }}</td></tr>{% endfor %}
     <tr class="{{ 'done' if r.status == 'done' else '' }}">
-      <td><span class="chk"></span></td><td>{{ r.n }}</td>
-      <td class="mono">{{ r.start_local }}–{{ r.end_local }}</td><td class="mono">{{ r.start_ut }}</td><td class="mono">{{ r.lst }}</td>
+      <td><span class="chk"></span></td>
+      {% for t in r.times %}<td class="mono">{{ t }}</td>{% endfor %}
       <td><b>{{ r.label }}</b>{% if r.kind != 'science' %} <span class="kind">{{ r.kind }}</span>{% endif %}</td>
-      <td class="mono">{{ r.ra }}</td><td class="mono">{{ r.dec }}</td>
-      <td>{{ r.config }}</td><td>{{ r.n_pointings if r.n_pointings is not none else '' }}</td>
-      <td style="white-space:nowrap">{{ r.minutes }} min{% if r.needed_min %} <span class="kind">(needs {{ r.needed_min }})</span>{% endif %}</td>
-      <td class="mono">{{ r.airmass }}</td><td>{{ r.notes }}{% for w in r.warnings %}<div class="kind">! {{ w }}</div>{% endfor %}</td>
+      <td>{{ r.config }}</td><td class="mono">{{ r.airmass }}</td>
+      <td class="notes">{{ r.notes }}</td>
+      {% if d.any_warnings %}<td class="warn">{% for w in r.warnings %}<div>{{ w }}</div>{% endfor %}</td>{% endif %}
     </tr>
   {% else %}
-    <tr><td colspan="13">Nothing is scheduled on this night yet.</td></tr>
+    <tr><td colspan="{{ d.zones|length + 5 }}">Nothing is scheduled on this night yet.</td></tr>
   {% endfor %}
   </tbody>
 </table>
-<div class="kind" style="margin-top:4px">Times are the windows you planned, to the minute. "Needs" is what the target's pointings would take with their planned exposures and overheads; it is an estimate, shown for comparison.</div>
 
 {% if d.targets %}
-<h2>Targets</h2>
+<h2 class="pagebreak">Targets</h2>
 {% for t in d.targets %}
 <div class="target">
-  <div class="thead"><b>{{ t.name }}</b> <span class="mono">{{ t.ra }} {{ t.dec }}</span>
-    · {{ t.windows|join(', ') }} ({{ t.window_min }} min{% if t.needed_min %}; pointings need about {{ t.needed_min }} min{% endif %}){% if t.short %} <b>· window is short</b>{% endif %}
-    {% if t.setup_changes %}· setup changes within the target: {{ t.setup_changes|join('; ') }}{% endif %}</div>
-  {% if t.notes %}<div class="kind" style="white-space:pre-wrap">{{ t.notes }}</div>{% endif %}
-  {% if t.pointings %}
-  <table>
-    <thead><tr><th></th><th>Pointing</th><th>RA</th><th>Dec</th><th>PA</th><th>Setup</th><th>Planned exposures</th><th>Min</th><th>Notes</th></tr></thead>
-    <tbody>{% for q in t.pointings %}
-      <tr><td><span class="chk"></span></td><td><b>{{ q.name }}</b>{% if q.role != 'science' %} <span class="kind">{{ q.role }}</span>{% endif %}</td>
-        <td class="mono">{{ q.ra_s }}</td><td class="mono">{{ q.dec_s }}</td>
-        <td class="mono">{% if q.pa is not none %}{{ "%.1f"|format(q.pa) }}°{% if q.rotdest is not none and (q.rotdest - q.pa)|abs > 0.05 %} (rot {{ "%.1f"|format(q.rotdest) }}){% endif %}{% endif %}</td>
-        <td>{{ q.configuration_name or '' }}</td>
-        <td>{% if q.recipe_name %}{{ q.recipe_name }}{% if q.exposure_summary %}: {{ q.exposure_summary }}{% endif %}{% endif %}{% for s in q.steps %}<br><span class="kind">{{ s }}</span>{% endfor %}</td>
-        <td>{{ q.minutes if q.minutes is not none else '' }}</td>
-        <td>{{ q.notes }}{% if q.recipe_notes %}<div class="kind" style="white-space:pre-wrap">{{ q.recipe_notes }}</div>{% endif %}</td></tr>
-    {% endfor %}</tbody>
-  </table>
-  {% else %}<div class="kind">No pointings yet.</div>{% endif %}
+  <div>
+    <h3>{{ t.name }}<span class="mono">{{ t.ra }} {{ t.dec }}</span></h3>
+    <div class="when mono">{{ t.windows|join(', ') }} {{ d.zones[0] }}</div>
+    {% if t.notes %}<div class="notes" style="margin-bottom:6px">{{ t.notes }}</div>{% endif %}
+    {% if t.pointings %}
+    <table>
+      <thead><tr><th></th><th>Pointing</th><th>RA</th><th>Dec</th><th>PA</th><th>Setup</th><th>Exposures</th>{% if t.has_notes %}<th class="wide">Notes</th>{% endif %}</tr></thead>
+      <tbody>{% for q in t.pointings %}
+        <tr><td><span class="chk"></span></td><td><b>{{ q.name }}</b>{% if q.role != 'science' %} <span class="kind">{{ q.role }}</span>{% endif %}</td>
+          <td class="mono">{{ q.ra_s }}</td><td class="mono">{{ q.dec_s }}</td>
+          <td class="mono">{% if q.pa is not none %}{{ "%.1f"|format(q.pa) }}°{% endif %}</td>
+          <td>{{ q.configuration_name or '' }}</td>
+          <td>{% if q.same_as %}same as {{ q.same_as }}{% elif q.steps %}{% for s in q.steps %}<div>{{ s }}</div>{% endfor %}{% else %}{{ q.exposure_summary or q.recipe_name or '' }}{% endif %}</td>
+          {% if t.has_notes %}<td class="notes">{{ q.notes }}</td>{% endif %}</tr>
+      {% endfor %}</tbody>
+    </table>
+    {% endif %}
+  </div>
+  <div><img src="/api/targets/{{ t.id }}/chart.png" alt="finding chart for {{ t.name }}"></div>
 </div>
 {% endfor %}
 {% endif %}
 
-<div class="two">
+<div class="two pagebreak">
   <div>
     <h2>Afternoon calibrations</h2>
     {% for c in d.calibrations %}
@@ -94,22 +101,23 @@
   </div>
   <div>
     <h2>Night notes</h2>
-    <div style="white-space:pre-wrap">{{ d.night.notes or '' }}</div>
+    <div class="notes">{{ d.night.notes or '' }}</div>
     <div class="lines">{% for i in range(8) %}<div></div>{% endfor %}</div>
   </div>
 </div>
 
 <h2>Starlist</h2>
 <pre>{{ d.starlist }}</pre>
-
-{% if d.charts %}
-<h2 class="pagebreak">Finding charts</h2>
-<div class="charts">
-  {% for c in d.charts %}
-  <figure><figcaption>{{ c.name }}</figcaption>
-    <img src="{{ c.src if standalone else '/api/targets/' ~ c.id ~ '/chart.png' }}" alt="finding chart for {{ c.name }}"></figure>
-  {% endfor %}
-</div>
-{% endif %}
-<div style="color:#888;font-size:8pt;margin-top:12px">obsplan · generated {{ d.generated }}</div>
+<div style="color:#888;font-size:8pt;margin-top:12px">obsplan · {{ d.generated }}</div>
+<script>
+  // Times are given at the site, in UT and in one more zone: by default the one this computer is in.
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone, url = new URL(location.href), cur = url.searchParams.get("tz");
+  function setZone(z) { url.searchParams.set("tz", z); location.replace(url); }
+  if (cur === null && here) setZone(here);
+  const zones = ["none", here, "America/Los_Angeles", "America/Denver", "America/Chicago", "America/New_York", "America/Santiago", "Europe/London",
+                 "Europe/Paris", "Asia/Kolkata", "Asia/Shanghai", "Asia/Tokyo", "Australia/Sydney", "Pacific/Honolulu"];
+  if (cur && !zones.includes(cur)) zones.splice(1, 0, cur);
+  const sel = document.getElementById("tz");
+  for (const z of [...new Set(zones.filter(Boolean))]) { const o = document.createElement("option"); o.value = z; o.textContent = z === "none" ? "none" : z.replace(/_/g, " "); o.selected = z === (cur || "none"); sel.appendChild(o); }
+</script>
 </body></html>

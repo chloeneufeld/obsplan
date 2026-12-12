@@ -15,7 +15,7 @@ function schedPage() {
     tf: "", tsort: "priority", tUpOnly: false, tHideDone: OP.pref("schedHidePlaced", false),
     plotMode: OP.pref("schedPlot", "airmass"), showLimits: OP.pref("schedLimits", true), showAmLimit: OP.pref("schedAmLimit", true), cursor: null,
     configs: [], multi: [],
-    drag: null, dragIdx: null, dragStage: null, dropX: null, stdModal: false, stdPhase: "start", stdBands: {}, stdList: [], stdCfgName: "", stdCfg: null, maxAm: run.constraints.max_airmass || 2,
+    typed: null, drag: null, dragIdx: null, dragStage: null, dropX: null, stdModal: false, stdPhase: "start", stdBands: {}, stdList: [], stdCfgName: "", stdCfg: null, maxAm: run.constraints.max_airmass || 2,
     async init() {
       this.$watch("$store.time", () => { this.blocks = this.blocks.slice(); this.replot(); });
       window.addEventListener("resize", () => this.replot());
@@ -304,12 +304,23 @@ function schedPage() {
       else this.patch({ start_utc: iso(Date.parse(this.selB.start_utc) + k) });
     },
     // ------------------------------------------------ actions
+    // Text being typed into the selected block (notes, label).  It is held with the block it belongs to and saved when
+    // the box is left or another block is picked: pressing on the timeline selects the other block before the box
+    // reports its change, so saving "the selected block" then would lose the text.
+    draft(field, text) { this.typed = { id: this.selB.id, field, text, was: this.selB[field] || "" }; },
+    async flush() {
+      const d = this.typed; this.typed = null;
+      if (!d || d.text === d.was) return;
+      await OP.patch(`/api/blocks/${d.id}`, { [d.field]: d.text });
+      await this.loadNight();
+    },
     select(b, keepCursor) {
+      this.flush();
       this.selB = b;
       if (!keepCursor && b && b.start_utc && this.vis) this.cursor = this.defaultCursor();
       this.replot();
     },
-    deselect() { this.selB = null; this.replot(); },
+    deselect() { this.flush(); this.selB = null; this.replot(); },
     async patch(fields, b = this.selB) {
       await OP.patch(`/api/blocks/${b.id}`, Object.assign({ revision: b.revision }, fields));
       await this.loadNight();

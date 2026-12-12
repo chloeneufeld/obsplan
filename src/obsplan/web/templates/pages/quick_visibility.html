@@ -19,4 +19,4 @@
 {% include "partials/visibility_body.html" %}
 </div>
 {% endblock %}
-{% block scripts %}<script>OP.run = null;</script><script src="/static/js/visplot.js?v={{ asset_v }}"></script><script src="/static/js/visibility.js?v={{ asset_v }}"></script>{% endblock %}
+{% block scripts %}<script>OP.run = null; window.OP_SITES = {{ sites|tojson }};</script><script src="/static/js/visplot.js?v={{ asset_v }}"></script><script src="/static/js/visibility.js?v={{ asset_v }}"></script>{% endblock %}
