@@ -10,6 +10,8 @@
     const init = { method, headers: {} };
     if (body instanceof FormData) init.body = body;
     else if (body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(body); }
+    // a small save is allowed to finish even if the page is being left (closing the tab, following a link)
+    if (method !== "GET" && typeof init.body === "string" && init.body.length < 60000) init.keepalive = true;
     OP.saving(true);
     let r;
     try { r = await fetch(url, init); } finally { OP.saving(false); }
@@ -25,6 +27,17 @@
   OP.get = (u) => OP.api("GET", u);
   OP.post = (u, b) => OP.api("POST", u, b ?? {});
   OP.patch = (u, b) => OP.api("PATCH", u, b);
+  // Nothing typed may be lost.  Boxes save when they are left, so when the page itself is left (tab closed, link
+  // followed, reload) the box being typed in is made to give up focus first, and pages with their own delayed
+  // saving register a function here that saves at once.
+  OP._leave = [];
+  OP.onLeave = (fn) => OP._leave.push(fn);
+  const leaving = () => {
+    const el = document.activeElement;
+    if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) el.blur();
+    for (const fn of OP._leave) { try { fn(); } catch (e) { /* keep going */ } }
+  };
+  if (typeof window.addEventListener === "function") { window.addEventListener("pagehide", leaving); window.addEventListener("beforeunload", leaving); }
   OP.del = (u) => OP.api("DELETE", u);
   // ------------------------------------------------------------ dialogs in the app's own style
   // OP.confirm(message, {ok, danger}) -> Promise<bool>; OP.prompt(message, value, {ok, placeholder}) -> Promise<string|null>
@@ -206,6 +219,16 @@
     const s = new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: opts.seconds ? "2-digit" : undefined, timeZone: z, hourCycle: "h23" });
     return opts.label ? `${s} ${OP.zoneLabel(z, iso)}` : s;
   };
+  // An instant in every zone that matters: at the telescope, UT, and where you are (when that is a third zone).
+  // OP.clocks(iso) -> [{label, time}]; OP.times(iso, {lst}) -> "07:12 HST · 17:12 UT · 11:12 CST · LST 03:20"
+  OP.clocks = function (iso) {
+    const mine = OP.timeState().userZone || OP.browserZone, off = (z) => OP.zoneISO(iso, z);
+    const out = [{ label: OP.zoneLabel(OP.siteZone, iso), time: OP.t(iso, { zone: OP.siteZone }) }, { label: "UT", time: OP.t(iso, { zone: "UTC" }) }];
+    if (mine && off(mine) !== off(OP.siteZone) && off(mine) !== off("UTC")) out.push({ label: OP.zoneLabel(mine, iso), time: OP.t(iso, { zone: mine }) });
+    return out;
+  };
+  OP.lstText = (iso) => OP.fmtHours(OP.lst(new Date(iso), OP.siteLon)).slice(0, 5);
+  OP.times = (iso, opts = {}) => OP.clocks(iso).map((c) => `${c.time} ${c.label}`).join(" · ") + (opts.lst ? ` · LST ${OP.lstText(iso)}` : "");
   OP.zoneISO = function (iso, zone) {                      // "YYYY-MM-DD HH:MM:SS" wall time in zone (for Plotly axes)
     const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: zone || OP.zone(), year: "numeric", month: "2-digit", day: "2-digit",
       hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(new Date(iso)).map((x) => [x.type, x.value]));

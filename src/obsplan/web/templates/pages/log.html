@@ -118,7 +118,7 @@ function nightLog() {
     blankSetup() { return Object.fromEntries(SF.map((f) => [f, ""])); },
     blankRow(kind = "row") { const r = Object.fromEntries(RF.map((f) => [f, ""])); r.kind = kind; r._k = ++key; return r; },
     // ------------------------------------------------ saving (debounced, whole sheet, with revision)
-    dirty() { clearTimeout(this._t); this._t = setTimeout(() => this.saveNow(), 700); },
+    dirty() { clearTimeout(this._t); this._t = setTimeout(() => this.saveNow(), 700); if (!this._leave) { this._leave = true; OP.onLeave(() => { if (this._t) this.saveNow(); }); } },
     async saveNow() {
       clearTimeout(this._t); this._t = null;
       if (this._saving) { this._again = true; return; }

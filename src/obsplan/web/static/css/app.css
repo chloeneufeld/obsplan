@@ -323,6 +323,8 @@ svg.vstrip { height: 22px; display: block; flex: none; }
 /* ---------- schedule */
 .timeline { position: relative; user-select: none; }
 .timeline svg { width: 100%; display: block; overflow: visible; }
+.nowclock { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.clocks { display: flex; gap: 22px; flex-wrap: wrap; } .clocks > div { min-width: 70px; }
 .blk { cursor: grab; } .blk:active { cursor: grabbing; }
 .blk .edge { cursor: ew-resize; }
 .timeline .dropzone { position: absolute; inset: 0; }      /* catches a staged target dragged onto the timeline */
@@ -392,3 +394,13 @@ table.logsheet tr:hover td.ut .stamp, table.logsheet td.ut:focus-within .stamp {
   table.logsheet th, table.logsheet td { border-color: #999 !important; }
   @page { size: landscape; margin: 10mm; }
 }
+
+/* Tonight: reminders */
+.cl-sec { border-top: 1px solid var(--border); padding: 8px 0 4px; margin-top: 8px; }
+.cl-sec.due { border-top-color: var(--accent); }
+.cl-h { gap: 8px; }
+.cl-item { display: flex; gap: 8px; align-items: flex-start; padding: 5px 2px 5px 22px; font-size: 13px; line-height: 1.4; cursor: default; }
+.cl-item input { margin-top: 2px; flex: none; }
+.cl-item.done > span { color: var(--faint); text-decoration: line-through; }
+.cl-dot { color: var(--faint); flex: none; width: 13px; text-align: center; }
+.cl-now { display: block; font-weight: 600; color: var(--accent); }

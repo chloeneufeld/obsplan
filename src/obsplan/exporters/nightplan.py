@@ -87,7 +87,7 @@ def night_plan(p, run_id, night_id, schedule_id=None, tz_name: str | None = None
     for sw in val.get("switches") or []:
         if not sw["within"]:
             before.setdefault(sw["block_id"], []).append(sw)
-    rows, targets = [], {}
+    rows, targets, standards = [], {}, {}
     for b in blocks:
         st, en = Time(b["start_utc"]), Time(b["end_utc"])
         am0 = am1 = None
@@ -120,10 +120,32 @@ def night_plan(p, run_id, night_id, schedule_id=None, tz_name: str | None = None
                     first.setdefault(key, q["name"])
                 t = targets[b["window_key"]] = dict(
                     id=b["target_id"], name=b["label"], ra=row["ra"], dec=row["dec"], notes=(full.get("notes") or "").strip(),
-                    windows=[], pointings=pts, has_notes=any(q.get("notes") for q in pts),
+                    windows=[], window_notes=[], pointings=pts, has_notes=any(q.get("notes") for q in pts),
                     setup=row["config"] if b.get("setup_id") else "",
                     chart=not any(x["id"] == b["target_id"] for x in targets.values()))      # the chart once per target
             t["windows"].append(row["times"][0])
+            if row["notes"].strip():                     # what you wrote on the window itself, with the target's own notes
+                t["window_notes"].append(dict(when=row["times"][0], text=row["notes"].strip()))
+        elif b["kind"] == "standard" and b.get("standard_name"):
+            s = standards.get(b["standard_name"].lower())
+            if s is None:
+                from ..instruments.kcwi.standards import get_standard
+                try:
+                    st0 = get_standard(b["standard_name"])
+                except KeyError:
+                    st0 = {}
+                try:
+                    line = p.block_starlist_line(b["id"])
+                except Exception:
+                    line = ""
+                s = standards[b["standard_name"].lower()] = dict(
+                    name=b["label"], ra=row["ra"], dec=row["dec"], vmag=st0.get("vmag"), sptype=st0.get("sptype") or st0.get("type") or "",
+                    windows=[], setups=[], window_notes=[], starlist=line)
+            s["windows"].append(row["times"][0])
+            if row["config"] and row["config"] not in s["setups"]:
+                s["setups"].append(row["config"])
+            if row["notes"].strip():
+                s["window_notes"].append(dict(when=row["times"][0], text=row["notes"].strip()))
     events = [("Sunset", nt.sunset), ("12° twilight", nt.nautical[0]), ("18° twilight", nt.astronomical[0]),
               ("18° twilight", nt.astronomical[1]), ("12° twilight", nt.nautical[1]), ("Sunrise", nt.sunrise)]
     times = dict(names=[n for n, _ in events], rows=[dict(label=z["label"], values=[_fmt(t, z["tz"]) for _, t in events]) for z in zones])
@@ -148,7 +170,7 @@ def night_plan(p, run_id, night_id, schedule_id=None, tz_name: str | None = None
             fig = ""
     return dict(run=run, night=night, night_index=idx, site=site.to_dict(), zones=[z["label"] for z in zones],
                 tz_name=tz_name if len(zones) > 2 else "", window=w, times=times, moon_pct=round(nt.moon_illumination * 100),
-                rows=rows, targets=list(targets.values()), scheduled_h=round(sum(b["duration_s"] for b in blocks) / 3600, 2),
+                rows=rows, targets=list(targets.values()), standards=list(standards.values()), scheduled_h=round(sum(b["duration_s"] for b in blocks) / 3600, 2),
                 any_warnings=any(r["warnings"] for r in rows), figure=fig, setups=setups,
                 setup_notes=any(s["notes"] for s in setups),
                 calibrations=cal, starlist=sl["text"],

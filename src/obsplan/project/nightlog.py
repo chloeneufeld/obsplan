@@ -83,7 +83,7 @@ def default_setups(p, run_id, night_id, scope: str = "night") -> list[dict]:
     if not used:
         d = next((c for c in cfgs.values() if c.get("is_default")), None) or next(iter(cfgs.values()), None)
         used = [d["id"]] if d else []
-    return [setup_from_config(cfgs[c]["params"], groups.get(c) or "", inst) for c in used] or [setup_from_config({})]
+    return [setup_from_config(cfgs[c]["params"], cfgs[c]["name"], inst) for c in used] or [setup_from_config({})]
 
 
 def get_log(p, run_id, night_id) -> dict:

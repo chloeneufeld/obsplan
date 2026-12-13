@@ -44,7 +44,7 @@
         <div x-show="plotMode!=='off'">
           <div x-show="plotMode!=='sky'"><div id="schedplot" class="plot" style="height:380px"></div></div>
           <div x-show="plotMode==='sky'" style="display:grid;place-items:center"><svg viewBox="-230 -230 460 460" style="width:min(100%,460px)" x-html="skySvg()"></svg>
-            <div class="small faint">Zenith at center, north up, east left · rings at 30° and 60° · dashed: max airmass · red: telescope pointing limit</div></div>
+            <div class="small faint">Zenith at center, north up, east left · rings at 30° and 60° · grey: beyond your airmass limit · red: where the telescope cannot point · dotted track: the Moon</div></div>
           <div class="cursorbar"><input id="scursor" class="cursor-range" type="range" :min="cursorRange()[0]" :max="cursorRange()[1]" :value="cursor" @input="cursor = +$event.target.value; moveCursor()"
             :style="plotMode==='sky' ? 'margin-left:0;width:100%' : ''"></div>
           <div class="row small" style="margin-top:2px"><span class="muted">Time cursor</span><span class="grow"></span><b class="mono" x-text="cursorLabel()"></b></div>

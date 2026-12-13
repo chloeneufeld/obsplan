@@ -264,6 +264,7 @@ class VisibilityResult:
     moon_alt: np.ndarray
     targets: list
     constraints: Constraints
+    moon_az: np.ndarray | None = None      # where the Moon is, for the sky view
 
     def __getitem__(self, name) -> TargetVisibility:
         for t in self.targets:
@@ -281,6 +282,7 @@ class VisibilityResult:
             times_utc=[t[:19] + "Z" for t in self.times.isot],
             times_local=[local_str(t, s) for t in self.times],
             sun_alt=fin(self.sun_alt, 2), moon_alt=fin(self.moon_alt, 2),
+            moon_az=fin(self.moon_az, 1) if self.moon_az is not None else None,
             targets=[dict(
                 name=t.name, ra=t.ra, dec=t.dec, airmass=fin(t.airmass, 3, 50), altitude=fin(t.altitude, 2),
                 moon_sep=fin(t.moon_sep, 1), ok=[bool(x) for x in t.ok],
@@ -344,7 +346,7 @@ def compute_visibility(targets, date: str, site: Site | str = "keck2",
             aa = sc[None, :].transform_to(big)
             alt_all, az_all = aa.alt.deg, aa.az.deg
             lst = times.sidereal_time("apparent", longitude=site.longitude_deg * u.deg).deg
-    sun_alt, moon_alt = sun.alt.deg, moon.alt.deg
+    sun_alt, moon_alt, moon_az = sun.alt.deg, moon.alt.deg, moon.az.deg
     results = []
     for j, (nm, c) in enumerate(zip(names, coords)):
         tc = cons.merged((per_target_constraints or {}).get(nm))
@@ -399,7 +401,7 @@ def compute_visibility(targets, date: str, site: Site | str = "keck2",
                                         transit=transit, transit_airmass=transit_am, best_airmass=best,
                                         reasons=reasons, constraints=tc, limit_el=min_el_arr, limit_events=events))
     return VisibilityResult(date=str(date), site=site, night=night, times=times, sun_alt=sun_alt,
-                            moon_alt=moon_alt, targets=results, constraints=cons)
+                            moon_alt=moon_alt, moon_az=moon_az, targets=results, constraints=cons)
 
 
 def _limit_events(alt, lim, dark, times, az, site):

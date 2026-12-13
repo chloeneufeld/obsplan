@@ -55,6 +55,7 @@ pip install -e .
 - Made using Claude Opus 5.5 / Fable 5.2.
 - Images come from the [DESI Legacy Imaging Surveys](https://www.legacysurvey.org/) viewer, which also serves the SDSS and GALEX cutouts.
 - Name lookups use the [NASA/IPAC Extragalactic Database (NED)](https://ned.ipac.caltech.edu/), which is funded by NASA and operated by the California Institute of Technology.
+- Offset-star lists come from [Gaia DR3](https://www.cosmos.esa.int/gaia) through the [VizieR](https://vizier.cds.unistra.fr/) service at CDS. A lookup sends the field's coordinates and a radius, nothing else, and only when you open the offset-star list.
 - Flux-standard reference spectra come from the [KCWI Data Reduction Pipeline](https://github.com/Keck-DataReductionPipelines/KCWI_DRP).
 - Built on [astropy](https://www.astropy.org/) and [astroplan](https://astroplan.readthedocs.io/).
 

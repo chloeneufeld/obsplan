@@ -74,7 +74,7 @@ def _ser(obj, fields):
 # ---------------------------------------------------------------- serialisers
 RUN_F = ["id", "name", "proposal_id", "semester", "pi", "observers", "observatory", "instrument",
          "instrument_version", "science_goals", "notes", "constraints", "preferences", "archived", "revision"]
-NIGHT_F = ["id", "run_id", "date", "portion", "start_utc", "end_utc", "allocation_hours", "conditions", "notes", "revision"]
+NIGHT_F = ["id", "run_id", "date", "portion", "start_utc", "end_utc", "allocation_hours", "conditions", "notes", "checklist", "revision"]
 TARGET_F = ["id", "run_id", "group_id", "name", "aliases", "ra", "dec", "epoch", "pm_ra_s_per_yr",
             "pm_dec_arcsec_per_yr", "velocity_kms", "redshift", "distance_mpc", "distance_source", "log_mstar",
             "magnitude", "size_arcsec", "priority", "kind", "constraints", "lines", "desired_time_s", "min_time_s",
@@ -120,7 +120,7 @@ def block_recipe(b):
 
 
 POINT_F = ["id", "target_id", "name", "ra", "dec", "pa", "role", "configuration_id", "recipe_id", "repeats", "raoffset",
-           "decoffset", "locked", "order", "desired_time_s", "chart_reviewed", "notes", "revision"]
+           "decoffset", "offset_for_id", "locked", "order", "desired_time_s", "chart_reviewed", "notes", "revision"]
 BLOCK_F = ["id", "schedule_id", "night_id", "kind", "label", "target_id", "only_pointings", "pointing_id", "standard_name", "configuration_id",
            "recipe_id", "repeats", "start_utc", "duration_s", "duration_from_recipe", "locked", "status", "notes", "revision",
            "actual_start_utc", "actual_end_utc"]
@@ -912,7 +912,78 @@ class Project(ExecutionMixin):
                 fields["ra"], fields["dec"] = float(c.ra.deg), float(c.dec.deg)
             if "pa" in fields and fields["pa"] is not None:
                 fields["pa"] = float(fields["pa"]) % 360.0
+            was = p.role
             self._apply(p, fields, POINT_F)
+            s.flush()
+            if p.role == "offset" and was != "offset" and p.raoffset is None:      # made an offset star by hand: lead to the first science pointing
+                ref = next((q for q in sorted(p.target.pointings, key=lambda q: (q.order or 0, q.id)) if q.role == "science" and q.id != p.id), None)
+                p.offset_for_id = ref.id if ref is not None else None
+                self._set_offsets(s, p)
+            elif p.role != "offset" and was == "offset":                            # no longer one: it has no offsets
+                p.raoffset = p.decoffset = p.offset_for_id = None
+            self._refresh_offsets(s, p)
+            return ser_pointing(p)
+
+    # ------------------------------------------------------------ offset stars
+    def _set_offsets(self, s, star: Pointing):
+        """An offset star's line gives the star's position and the move from the star to where the telescope
+        should end up (arcsec, east and north positive): its pointing, or the target itself."""
+        ref = s.get(Pointing, star.offset_for_id) if star.offset_for_id else None
+        to = parse_coord(ref.ra, ref.dec) if ref is not None else parse_coord(star.target.ra, star.target.dec)
+        e, n = offset_arcsec(parse_coord(star.ra, star.dec), to)
+        star.raoffset, star.decoffset = round(e, 2), round(n, 2)
+        if ref is not None:
+            star.pa = ref.pa                                # the rotator is set for the science pointing
+
+    def _refresh_offsets(self, s, p: Pointing):
+        """After a pointing moves: its own offsets if it is a linked offset star, and those of the stars that lead to it."""
+        if p.role == "offset" and p.offset_for_id:
+            self._set_offsets(s, p)
+        for star in s.execute(select(Pointing).where(Pointing.offset_for_id == p.id, Pointing.role == "offset")).scalars():
+            self._set_offsets(s, star)
+        s.flush()
+
+    def offset_star_candidates(self, target_id, pointing_id=None, radius_arcsec=180.0, gmax=17.0) -> dict:
+        """Bright Gaia stars near a target, each with the offset from the star to the pointing (or to the target
+        when it has no science pointing), brightest first."""
+        from ..catalog.stars import nearby_stars
+        with self.session() as s:
+            t = self._get(s, Target, target_id)
+            ref = self._get(s, Pointing, pointing_id) if pointing_id else next(
+                (p for p in sorted(t.pointings, key=lambda p: (p.order or 0, p.id)) if p.role == "science"), None)
+            to = parse_coord(ref.ra, ref.dec) if ref is not None else parse_coord(t.ra, t.dec)
+            out = dict(reference=dict(pointing_id=ref.id if ref is not None else None, name=ref.name if ref is not None else t.name,
+                                      ra=float(to.ra.deg), dec=float(to.dec.deg)), stars=[], message="")
+        try:
+            stars = nearby_stars(out["reference"]["ra"], out["reference"]["dec"], float(radius_arcsec), float(gmax))
+        except RuntimeError as e:
+            out["message"] = str(e)
+            return out
+        for st in stars:
+            e, n = offset_arcsec(parse_coord(st["ra"], st["dec"]), to)
+            sep = (e * e + n * n) ** 0.5
+            if sep < 1.0:                                   # the target itself, if it is a star in Gaia
+                continue
+            out["stars"].append(dict(st, raoffset=round(e, 2), decoffset=round(n, 2), sep_arcsec=round(sep, 1)))
+        if not out["stars"]:
+            out["message"] = f"No Gaia star brighter than G = {gmax:g} within {radius_arcsec / 60:g} arcmin."
+        return out
+
+    def add_offset_star(self, target_id, ra, dec, pointing_id=None, name=None, gmag=None, source_id=None) -> dict:
+        """Add an offset star for a target: a starlist line at the star's position with the move to the pointing."""
+        with self.session() as s:
+            t = self._get(s, Target, target_id)
+            ref = self._get(s, Pointing, pointing_id) if pointing_id else next(
+                (p for p in sorted(t.pointings, key=lambda p: (p.order or 0, p.id)) if p.role == "science"), None)
+            if ref is not None and ref.target_id != t.id:
+                raise ValidationError("that pointing belongs to another target")
+            ref_id, cfg = (ref.id, ref.configuration_id) if ref is not None else (None, None)
+        note = "offset star" + (f", Gaia DR3 G={float(gmag):.1f}" if gmag is not None else "") + (f" ({source_id})" if source_id else "")
+        made = self.add_pointing(target_id, ra=ra, dec=dec, role="offset", name=name, configuration_id=cfg,
+                                 offset_for_id=ref_id, notes=note)
+        with self.session() as s:
+            p = self._get(s, Pointing, made["id"])
+            self._set_offsets(s, p)
             s.flush()
             return ser_pointing(p)
 
@@ -1008,6 +1079,8 @@ class Project(ExecutionMixin):
             p = self._get(s, Pointing, pid)
             for l in s.execute(select(SkyLink).where((SkyLink.science_id == pid) | (SkyLink.sky_id == pid))).scalars():
                 s.delete(l)
+            for star in s.execute(select(Pointing).where(Pointing.offset_for_id == pid)).scalars():
+                star.offset_for_id = None                   # its offsets stay as they were
             s.delete(p)
 
     def link_sky(self, science_id, sky_id, strategy="interleaved") -> dict:
@@ -1574,8 +1647,9 @@ class Project(ExecutionMixin):
             std = b.standard_name
             if b.target is not None:                     # a target's window: one line per pointing
                 inst = self.instrument(run_id)
-                es = [StarlistEntry(name=p.name, ra=p.ra, dec=p.dec, pa=inst.rotdest_for(p.pa), raoffset=p.raoffset,
-                                    decoffset=p.decoffset) for p in sorted(b.target.pointings, key=lambda p: (p.order or 0, p.id))]
+                rows = self._starlist_order([ser_pointing(p) for p in sorted(b.target.pointings, key=lambda p: (p.order or 0, p.id))])
+                es = [StarlistEntry(name=p["name"], ra=p["ra"], dec=p["dec"], pa=inst.rotdest_for(p["pa"]), raoffset=p["raoffset"],
+                                    decoffset=p["decoffset"]) for p in rows]
                 if not es:
                     raise ValidationError(f"{b.target.name} has no pointings yet")
             elif std:
@@ -1600,6 +1674,27 @@ class Project(ExecutionMixin):
         text, _ = write_starlist(entries, header=None, style=style, comments=False)
         return [l for l in text.splitlines() if l.strip() and not l.startswith("#")]
 
+    @staticmethod
+    def _starlist_order(pts: list[dict]) -> list[dict]:
+        """One target's pointings in starlist order: each offset star straight after the pointing it leads to."""
+        stars = [p for p in pts if p["role"] == "offset" and p.get("offset_for_id")]
+        out = []
+        for p in pts:
+            if p["role"] == "offset" and p.get("offset_for_id"):
+                continue
+            out.append(p)
+            out += [x for x in stars if x["offset_for_id"] == p["id"]]
+        return out + [x for x in stars if not any(x is y for y in out)]
+
+    @staticmethod
+    def _offset_comment(p: dict, names: dict) -> str:
+        """What Keck's own examples write after an offset star: ``14.51" W, 16.99" S to 198xq``."""
+        if p.get("raoffset") is None or p.get("decoffset") is None:
+            return ""
+        e, n = p["raoffset"], p["decoffset"]
+        to = names.get(p.get("offset_for_id")) or p.get("target_name") or "target"
+        return f'{abs(e):.2f}" {"E" if e >= 0 else "W"}, {abs(n):.2f}" {"N" if n >= 0 else "S"} to {to}'
+
     def starlist(self, run_id, night_id=None, include_standards=True, include_sky=True, standards=None,
                  schedule_id=None, style="keck", comments=True, **fmt) -> dict:
         """Keck starlist for the run (or the blocks on one night, in time order)."""
@@ -1613,12 +1708,14 @@ class Project(ExecutionMixin):
             blocks = [b for b in self.list_blocks(run_id, schedule_id, night_id=night_id) if b["start_utc"]]
             seen = set()
             pts = {p["id"]: p for p in self.list_pointings(run_id)}
+            names = {i: p["name"] for i, p in pts.items()}
             for b in blocks:
-                for p in (x for x in pts.values() if b.get("target_id") and x["target_id"] == b["target_id"]):
+                for p in self._starlist_order([x for x in pts.values() if b.get("target_id") and x["target_id"] == b["target_id"]]):
                     if p["id"] in seen or p["role"] == "sky":      # sky pointings follow the science pointing they serve
                         continue
                     entries.append(StarlistEntry(name=p["name"], ra=p["ra"], dec=p["dec"], pa=inst.rotdest_for(p["pa"]),
-                                                 raoffset=p["raoffset"], decoffset=p["decoffset"]))
+                                                 raoffset=p["raoffset"], decoffset=p["decoffset"],
+                                                 comment=self._offset_comment(p, names)))
                     seen.add(p["id"])
                     for sk in p.get("sky_ids", []):
                         if include_sky and sk not in seen and sk in pts:
@@ -1637,12 +1734,14 @@ class Project(ExecutionMixin):
                 if t["kind"] == "standard":
                     stds.append(t["name"])
                     continue
-                for p in self.list_pointings(target_id=t["id"]):
+                mine = self.list_pointings(target_id=t["id"])
+                names = {p["id"]: p["name"] for p in mine}
+                for p in self._starlist_order(mine):
                     if p["role"] == "sky" and not include_sky:
                         continue
                     entries.append(StarlistEntry(name=p["name"], ra=p["ra"], dec=p["dec"], pa=inst.rotdest_for(p["pa"]),
                                                  raoffset=p["raoffset"], decoffset=p["decoffset"],
-                                                 comment=p["notes"] or ""))
+                                                 comment=self._offset_comment(p, names) or p["notes"] or ""))
         std_entries = []
         if include_standards:
             for nm in dict.fromkeys(stds):

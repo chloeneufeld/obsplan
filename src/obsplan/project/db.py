@@ -32,7 +32,7 @@ def make_engine(path: str | Path):
     return eng
 
 
-HEAD = "v07"
+HEAD = "v08"
 MIGRATIONS = Path(__file__).parent / "migrations"
 
 

@@ -410,6 +410,16 @@ def create_app(db_path: str | None = None) -> FastAPI:
     def add_pointing(tid: int, body: dict = Body(default={})):
         return proj.add_pointing(tid, **body)
 
+    @app.get("/api/targets/{tid}/offset-stars")
+    def offset_star_candidates(tid: int, pointing_id: int | None = None, radius: float = 180.0, gmax: float = 17.0):
+        """Bright Gaia stars near the target, each with the move from the star to the pointing."""
+        return proj.offset_star_candidates(tid, pointing_id, radius, gmax)
+
+    @app.post("/api/targets/{tid}/offset-stars")
+    def add_offset_star(tid: int, body: dict = Body(...)):
+        return proj.add_offset_star(tid, body["ra"], body["dec"], body.get("pointing_id"), body.get("name"),
+                                    body.get("gmag"), body.get("source_id"))
+
     @app.post("/api/targets/{tid}/regions/preview")
     def regions_preview(tid: int, body: dict = Body(...)):
         return proj.preview_regions(tid, body.get("text") or "")
@@ -468,6 +478,26 @@ def create_app(db_path: str | None = None) -> FastAPI:
         c = _cutout_for(tid, size, pixscale, ra, dec, survey)
         return Response(save_png(rgb_image(c, q=q)), media_type="image/png",
                         headers={"Cache-Control": "max-age=3600"})
+
+    @app.get("/api/targets/{tid}/cutout.fits")
+    def image_fits(tid: int, size: int = 575, pixscale: float = 0.262, ra: float | None = None, dec: float | None = None,
+                   survey: str = "auto"):
+        """The survey image now shown for a target, as a FITS file with its WCS (one plane per band), for DS9 or
+        anything else.  The same cutout the page shows: nothing new is fetched if it is already there."""
+        import numpy as np
+        from astropy.io import fits
+        c = _cutout_for(tid, size, pixscale, ra, dec, survey)
+        if c.synthetic:
+            raise ValidationError("There is no survey image for this field to download (offline, or outside the survey)")
+        h = c.header.copy()
+        h["SURVEY"] = (str(c.layer), "survey layer")
+        h["BANDS"] = (" ".join(str(b) for b in c.bands or []), "one plane per band" if not c.rgb else "display colors R G B")
+        h["PIXSCALE"] = (float(c.pixscale), "arcsec / pixel")
+        buf = io.BytesIO()
+        fits.PrimaryHDU(np.asarray(c.data, dtype="float32"), header=h).writeto(buf, output_verify="silentfix")
+        name = re.sub(r"[^A-Za-z0-9._+-]+", "_", proj.get_target(tid)["name"]).strip("_") or "target"
+        return Response(buf.getvalue(), media_type="application/fits",
+                        headers={"Content-Disposition": f'attachment; filename="{name}_{c.layer}.fits"'})
 
     # ------------------------------------------------------------ your own FITS images
     def _img_dir(tid):
@@ -764,16 +794,17 @@ def create_app(db_path: str | None = None) -> FastAPI:
 
     @app.get("/api/pointings/{pid}/starlist")
     def pointing_starlist(pid: int, style: str = "keck", sky: bool = False, target: bool = False):
-        """Starlist line(s): this pointing; with sky=true also its sky pointings; target=true: every pointing of
-        its target (science first, then sky)."""
+        """Starlist line(s): this pointing and the offset stars that lead to it; with sky=true also its sky pointings;
+        target=true: every pointing of its target (science first, each followed by its offset stars, then sky)."""
         p0 = proj.get_pointing(pid)
         pts = proj.list_pointings(target_id=p0["target_id"])
         p = next(x for x in pts if x["id"] == pid)
-        ids = [pid]
+        ids = [pid] + [x["id"] for x in pts if x.get("role") == "offset" and x.get("offset_for_id") == pid]
         if target:
-            ids = [x["id"] for x in pts if x.get("role") != "sky"] + [x["id"] for x in pts if x.get("role") == "sky"]
+            ordered = proj._starlist_order(pts)
+            ids = [x["id"] for x in ordered if x.get("role") != "sky"] + [x["id"] for x in ordered if x.get("role") == "sky"]
         elif sky:
-            ids += [i for i in (p.get("sky_ids") or []) if i != pid]
+            ids += [i for i in (p.get("sky_ids") or []) if i not in ids]
         return dict(lines=proj.pointing_starlist(ids, style))
 
     @app.get("/api/blocks/{bid}/starlist_line")

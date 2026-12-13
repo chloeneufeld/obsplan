@@ -18,8 +18,8 @@
         <h2 style="margin:0" x-text="`Night ${idx()+1}`"></h2><span class="muted" x-text="st.night.date"></span><span class="grow"></span>
         <span class="pill warn" x-show="outside()" x-text="before() ? 'night has not started' : 'night is over'"></span>
       </div>
-      <div class="grid3" style="margin:14px 0">
-        <div><div class="muted small" x-text="OP.tzLabel(now)"></div><div class="clock" x-text="OP.t(now)"></div></div>
+      <div class="clocks" style="margin:14px 0">
+        <template x-for="c in OP.clocks(now)" :key="c.label"><div><div class="muted small" x-text="c.label"></div><div class="clock" x-text="c.time"></div></div></template>
         <div><div class="muted small">LST</div><div class="clock" x-text="lst()"></div></div>
         <div><div class="muted small" x-text="before() ? 'Night starts in' : 'Time left'"></div><div class="clock" x-text="left()"></div></div>
       </div>
@@ -93,9 +93,28 @@
             <a class="btn sm" x-show="upNext().target_id" :href="`/api/targets/${upNext().target_id}/chart.png`" target="_blank">Finding chart</a></div>
         </div></template>
       </div>
+      <div class="card" x-show="st.checklist && st.checklist.length">
+        <div class="row"><h3 style="margin:0">Reminders</h3><span class="grow"></span><span class="faint small" x-text="saved2"></span></div>
+        <template x-for="sec in (st.checklist || [])" :key="sec.key"><div class="cl-sec" :class="{due: due(sec)}">
+          <div class="row cl-h" @click="fold[sec.key] = !isFolded(sec)" style="cursor:pointer">
+            <span class="chev" x-text="isFolded(sec) ? '›' : '▾'"></span><b x-text="sec.title"></b>
+            <span class="pill info small" x-show="due(sec)">now</span><span class="grow"></span>
+            <span class="faint small" x-show="sec.when==='once'" x-text="`${sec.items.filter(i => ticked(sec, i)).length} of ${sec.items.length}`"></span>
+            <span class="faint small" x-show="sec.when!=='once'">every time</span></div>
+          <div x-show="!isFolded(sec)">
+            <template x-for="it in sec.items" :key="it.key">
+              <label class="cl-item" :class="{done: ticked(sec, it)}">
+                <input type="checkbox" x-show="sec.when==='once'" :checked="ticked(sec, it)" @change="tick(sec, it, $event.target.checked)">
+                <span class="cl-dot" x-show="sec.when!=='once'">•</span>
+                <span><span x-text="it.text"></span><b class="cl-now" x-show="sec.when!=='once' && hint(it)" x-text="hint(it)"></b></span></label>
+            </template>
+            <button class="sm ghost" x-show="sec.when==='once' && sec.items.some(i => ticked(sec, i))" @click="untick(sec)">Clear ticks</button>
+          </div>
+        </div></template>
+      </div>
       <div class="card">
         <h3>Night notes</h3>
-        <textarea rows="7" placeholder="Seeing, weather, changes to the plan…" x-model="notes" @input.debounce.800ms="saveNotes()"></textarea>
+        <textarea rows="7" placeholder="Seeing, weather, changes to the plan…" x-model="notes" @input.debounce.800ms="saveNotes()" @change="saveNotes()" @blur="saveNotes()"></textarea>
         <div class="small faint" x-text="saved"></div>
       </div>
       <div class="small faint" style="margin-top:8px">Frames go in the <a :href="`/runs/${OP.runId}/log?night=${nightId}`">Observing log</a>.</div>
@@ -109,16 +128,52 @@
 function tonight() {
   const run = OP.run, qp = new URLSearchParams(location.search);
   return {
-    run, nightId: +qp.get("night") || OP.defaultNightId(run.nights), st: null, open: null, now: new Date().toISOString(), notes: "", saved: "", night: null,
+    run, nightId: +qp.get("night") || OP.defaultNightId(run.nights), st: null, open: null, now: new Date().toISOString(), notes: "", saved: "", saved2: "", night: null, fold: {},
     tonightId: (run.nights.find((n) => n.date === new Date(Date.now() - 12 * 3600e3).toLocaleDateString("en-CA", { timeZone: OP.siteZone })) || {}).id,
-    pick(id) { this.nightId = id; this.open = null; history.replaceState(null, "", `?night=${id}`); Alpine.store("ctx").set({ night_id: id }); this.load(); },
-    async init() { if (this.nightId) await this.load(); setInterval(() => { this.now = new Date().toISOString(); }, 15000); setInterval(() => this.nightId && this.load(), 60000); },
+    pick(id) { this.saveNotes(); this.nightId = id; this.open = null; history.replaceState(null, "", `?night=${id}`); Alpine.store("ctx").set({ night_id: id }); this.load(); },
+    async init() { OP.onLeave(() => this.saveNotes()); if (this.nightId) await this.load(); setInterval(() => { this.now = new Date().toISOString(); }, 15000); setInterval(() => this.nightId && this.load(), 60000); },
     async load() {
       this.st = await OP.get(`/api/runs/${OP.runId}/nights/${this.nightId}/console`);
       this.night = run.nights.find((n) => n.id === this.nightId);
-      this.notes = (this.night && this.night.notes) || ""; this.now = new Date().toISOString();
+      // the notes are read once per night: the minute-by-minute refresh must never replace what is being typed
+      if (this._notesFor !== this.nightId) { this._notesFor = this.nightId; this.notes = (this.night && this.night.notes) || ""; }
+      this.now = new Date().toISOString();
     },
     idx() { return run.nights.findIndex((n) => n.id === this.nightId); },
+    // ---- reminders: ticks are kept with the night; "every target" steps say what changes for the next target
+    ticks() { return (this.night && this.night.checklist) || {}; },
+    ticked(sec, it) { return !!this.ticks()[`${sec.key}.${it.key}`]; },
+    async tick(sec, it, on) {
+      const c = Object.assign({}, this.ticks()); if (on) c[`${sec.key}.${it.key}`] = true; else delete c[`${sec.key}.${it.key}`];
+      await this.saveTicks(c);
+    },
+    async untick(sec) { const c = Object.assign({}, this.ticks()); for (const it of sec.items) delete c[`${sec.key}.${it.key}`]; await this.saveTicks(c); },
+    async saveTicks(c) {
+      const night = this.night; night.checklist = c;                       // shown at once; the write follows
+      const r = await OP.patch(`/api/nights/${night.id}`, { checklist: c }); night.revision = r.revision; this.saved2 = "saved " + OP.t(new Date().toISOString());
+    },
+    // which section belongs to this moment: the start list until the first block is done, the end list once all are (or the night is over)
+    due(sec) {
+      if (!this.st) return false; const bl = this.st.blocks, over = Date.parse(this.now) > Date.parse(this.st.window.end_utc), open = bl.some((b) => b.status === "planned" || b.status === "active");
+      const all = (k) => { const s = this.st.checklist.find((x) => x.key === k); return !s || s.items.every((i) => this.ticked(s, i)); };
+      if (sec.key === "start") return !all("start") && !over && !bl.some((b) => b.status === "done");
+      if (sec.key === "end") return !all("end") && (over || (bl.length > 0 && !open));
+      return sec.when !== "once" && !!this.upNext() && !this.before();
+    },
+    isFolded(sec) { return sec.key in this.fold ? this.fold[sec.key] : sec.when === "once" && !this.due(sec) && sec.items.every((i) => this.ticked(sec, i)); },
+    setupOf(b) { return b && (b.configuration_name || ((b.pointings || []).find((q) => q.role === "science" && q.configuration_name) || {}).configuration_name || ""); },
+    pasOf(b) { const out = []; for (const q of (b && b.pointings) || []) if (q.role === "science" && q.pa != null && !out.some((x) => Math.abs(x - q.pa) < 0.05)) out.push(q.pa); return out; },
+    prevBlock() { const n = this.upNext(); if (!n) return null; const before = this.st.blocks.filter((b) => b.start_utc < n.start_utc && b.status !== "aborted"); return before[before.length - 1] || null; },
+    hint(it) {
+      const n = this.upNext(); if (!n) return ""; const p = this.prevBlock();
+      if (it.key === "config") { const a = this.setupOf(n); if (!a) return ""; return !p || !this.setupOf(p) ? ` Next: ${a}.` : this.setupOf(p) === a ? ` Same as before: ${a}.` : ` Now: ${this.setupOf(p)} → ${a}.`; }
+      if (it.key === "pa") {
+        const a = this.pasOf(n); if (!a.length) return ""; const was = this.pasOf(p), f = (x) => OP.fmtNum(x, 1) + "°";
+        const same = was.length && Math.abs(was[was.length - 1] - a[0]) < 0.05;
+        return (same ? ` Same as before: ${f(a[0])}` : ` Next: ${f(a[0])}`) + (a.length > 1 ? `, then ${a.slice(1).map(f).join(", ")}.` : ".");
+      }
+      return "";
+    },
     before() { return this.st && Date.parse(this.now) < Date.parse(this.st.window.start_utc); },
     outside() { return this.st && (this.before() || Date.parse(this.now) > Date.parse(this.st.window.end_utc)); },
     lst() { const h = OP.lst(new Date(this.now), OP.siteLon); return `${String(Math.floor(h)).padStart(2, "0")}:${String(Math.floor((h % 1) * 60)).padStart(2, "0")}`; },
@@ -155,9 +210,18 @@ function tonight() {
       const r = await OP.get(`/api/pointings/${q.id}/starlist`);
       await OP.copy(r.lines.join("\n"), `Starlist line for ${q.name} copied`);
     },
-    async saveNotes() {
-      const r = await OP.patch(`/api/nights/${this.nightId}`, { notes: this.notes, revision: this.night.revision });
-      this.night.revision = r.revision; this.night.notes = this.notes; this.saved = "saved " + OP.t(new Date().toISOString());
+    // saves follow one another (never two at once), each for the night the text was typed on
+    saveNotes() {
+      const text = this.notes, night = this.night, id = this.nightId;
+      if (!night || text === (night.notes || "")) return this._saving;
+      this._saving = (this._saving || Promise.resolve()).then(async () => {
+        if (text === (night.notes || "")) return;
+        try {
+          const r = await OP.patch(`/api/nights/${id}`, { notes: text });
+          night.revision = r.revision; night.notes = text; this.saved = "saved " + OP.t(new Date().toISOString());
+        } catch (e) { this.saved = "not saved yet: " + (e.message || "the app did not answer"); }
+      });
+      return this._saving;
     },
   };
 }

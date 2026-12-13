@@ -21,7 +21,7 @@ import datetime as dt
 from sqlalchemy import (JSON, Boolean, Float, ForeignKey, Integer, String, Text, DateTime, UniqueConstraint)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-SCHEMA_VERSION = 7   # 7: a window's own setup and pointings; 6: blocks are per-target windows; 5: exposure-block repeats; 3: per-run exposure identity + provenance (Alembic from here on); 4: night_logs
+SCHEMA_VERSION = 8   # 8: offset stars know their pointing; 7: a window's own setup and pointings; 6: blocks are per-target windows; 5: exposure-block repeats; 3: per-run exposure identity + provenance (Alembic from here on); 4: night_logs
 
 
 def _now():
@@ -80,6 +80,7 @@ class Night(Revisioned, Base):
     allocation_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
     conditions: Mapped[str | None] = mapped_column(String, nullable=True)  # assumptions (seeing, clouds)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    checklist: Mapped[dict | None] = mapped_column(JSON, nullable=True)   # ticked reminders on the Tonight page: {"start.oa_starlist": true}
     run = relationship("Run", back_populates="nights")
 
 
@@ -174,6 +175,9 @@ class Pointing(Revisioned, Base):
     recipe_id: Mapped[int | None] = mapped_column(ForeignKey("recipes.id"), nullable=True)
     repeats: Mapped[int | None] = mapped_column(Integer, nullable=True)  # times to repeat the preset's exposure block (None = preset default)
     raoffset: Mapped[float | None] = mapped_column(Float, nullable=True)   # offset-star -> target (arcsec E)
+    # for an offset star: the pointing it leads to (its offsets are worked out again when either of the two moves);
+    # empty: the offsets lead to the target's own position, or were read from a starlist and are kept as they are
+    offset_for_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     decoffset: Mapped[float | None] = mapped_column(Float, nullable=True)
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
     order: Mapped[int] = mapped_column(Integer, default=0)

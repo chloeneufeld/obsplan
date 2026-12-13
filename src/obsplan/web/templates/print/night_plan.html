@@ -31,6 +31,7 @@
   table.head td.chart { width: 250px; padding-left: 16px; }
   table.head img { width: 250px; border: 1px solid #ccc; display: block; }
   .target .when { margin-bottom: 6px; }
+  .wnote { margin-top: 4px; } pre.line { margin: 6px 0 0; padding: 4px 6px; } table.std { width: auto; min-width: 60%; }
   .target td.keep, .target td.mono { width: 1%; }      /* names and coordinates take what they need; setup and exposures get the rest */
   .plan td.mono { font-size: 8.5pt; } td.keep { white-space: nowrap; }
   tr { break-inside: avoid; page-break-inside: avoid; }
@@ -96,7 +97,8 @@
   <table class="head"><tr>
     <td><h3>{{ t.name }}{% if t.setup %} · {{ t.setup }}{% endif %}<span class="mono">{{ t.ra }} {{ t.dec }}</span></h3>
       <div class="when mono">{{ t.windows|join(', ') }} {{ d.zones[0] }}</div>
-      {% if t.notes %}<div class="notes">{{ t.notes }}</div>{% endif %}</td>
+      {% if t.notes %}<div class="notes">{{ t.notes }}</div>{% endif %}
+      {% for wn in t.window_notes %}<div class="notes wnote">{% if t.windows|length > 1 %}<span class="mono">{{ wn.when }}</span> {% endif %}{{ wn.text }}</div>{% endfor %}</td>
     {% if t.chart %}<td class="chart"><img src="/api/targets/{{ t.id }}/chart.png" alt="finding chart for {{ t.name }}"></td>{% endif %}
   </tr></table>
   {% if t.pointings %}
@@ -112,6 +114,23 @@
     {% endfor %}</tbody>
   </table>
   {% endif %}
+</div>
+{% endfor %}
+{% endif %}
+
+{% if d.standards %}
+<h2 class="pagebreak">Standard stars</h2>
+{% for s in d.standards %}
+<div class="target">
+  <h3>{{ s.name }}<span class="mono">{{ s.ra }} {{ s.dec }}</span></h3>
+  <div class="when mono">{{ s.windows|join(', ') }} {{ d.zones[0] }}</div>
+  <table class="std">
+    <tr><th>V</th><th>Type</th><th>Setup</th><th class="wide">Notes</th></tr>
+    <tr><td class="mono">{{ "%.2f"|format(s.vmag) if s.vmag is not none else '' }}</td><td>{{ s.sptype }}</td><td class="keep">{% for c in s.setups %}<div>{{ c }}</div>{% endfor %}</td>
+      <td class="notes">{% for wn in s.window_notes %}<div>{% if s.windows|length > 1 %}<span class="mono">{{ wn.when }}</span> {% endif %}{{ wn.text }}</div>{% endfor %}</td></tr>
+  </table>
+  {% if s.starlist %}<pre class="line">{{ s.starlist }}</pre>{% endif %}
+  <div class="lines">{% for i in range(3) %}<div></div>{% endfor %}</div>
 </div>
 {% endfor %}
 {% endif %}

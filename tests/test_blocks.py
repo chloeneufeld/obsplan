@@ -1,4 +1,5 @@
 """Exposure blocks: a preset is one block (blue + red together), repeated, with sky visits placed in the sequence."""
+import numpy as np
 import pytest
 
 from obsplan.instruments import get_instrument
@@ -306,3 +307,67 @@ def test_a_second_window_with_its_own_setup_and_pointings(project):
     c = project.update_block(b["id"], configuration_id=None, only_pointings=[p0["id"], p1["id"]])
     assert c["only_pointings"] is None and c["setup_id"] is None and c["window_key"] == a["window_key"]
     assert project.branch_schedule(project.schedule(rid)["id"], "copy")                     # copies keep the choices
+
+
+def test_offset_stars_in_the_starlist(project, monkeypatch):
+    """A bright star to acquire on: its line carries the star's position and the move from the star to the
+    pointing (raoffset, decoffset; east and north positive), follows its pointing, and keeps up when either moves."""
+    from astropy.table import Table
+    from obsplan.catalog import stars as S
+    rid = project.create_run("faint")["id"]
+    t = project.add_target(rid, "198xq", ra="23:54:36.46", dec="+41:53:26.5")
+    p0 = project.add_pointing(t["id"], pa=33.0)
+    # the worked example on Keck's starlist page: S1 lies 14.51" east and 16.99" north of the target
+    star = project.add_offset_star(t["id"], "23:54:37.76", "+41:53:43.49", pointing_id=p0["id"], gmag=14.2, source_id="123")
+    assert star["role"] == "offset" and star["offset_for_id"] == p0["id"] and star["pa"] == 33.0 and star["name"] == "198xq_OS1"
+    assert star["raoffset"] == pytest.approx(-14.51, abs=0.03) and star["decoffset"] == pytest.approx(-16.99, abs=0.03)
+    lines = [l for l in project.starlist(rid)["text"].splitlines() if l and not l.startswith("#")]
+    assert [l.split()[0] for l in lines] == ["198xq_p0", "198xq_OS1"]                      # the star follows its pointing
+    assert lines[1].startswith("198xq_OS1       23 54 37.76  +41 53 43.5 2000 rotdest=")
+    assert f"raoffset={star['raoffset']:.2f} decoffset={star['decoffset']:.2f}" in lines[1] and "raoffset" not in lines[0]
+    assert lines[1].rstrip().endswith('W, %.2f" S to 198xq_p0' % abs(star["decoffset"]))
+    # the pointing moves 5" north: the star's offsets follow
+    project.update_pointing(p0["id"], east_arcsec=0, north_arcsec=5.0)
+    again = project.list_pointings(target_id=t["id"])[1]
+    assert again["decoffset"] == pytest.approx(star["decoffset"] + 5.0, abs=0.02) and again["raoffset"] == pytest.approx(star["raoffset"], abs=0.02)
+    # a pointing made an offset star by hand gets offsets too; turned back, it loses them
+    q = project.add_pointing(t["id"], pa=0, east_arcsec=30, north_arcsec=0)
+    q = project.update_pointing(q["id"], role="offset")
+    assert q["offset_for_id"] == p0["id"] and q["raoffset"] == pytest.approx(-30.0, abs=0.02)
+    q = project.update_pointing(q["id"], role="science")
+    assert q["raoffset"] is None and q["decoffset"] is None and q["offset_for_id"] is None
+    # deleting the pointing leaves the star with the offsets it had
+    project.delete_pointing(p0["id"])
+    left = next(x for x in project.list_pointings(target_id=t["id"]) if x["role"] == "offset")
+    assert left["offset_for_id"] is None and left["decoffset"] == again["decoffset"]
+
+    # candidates: Gaia rows, moved by proper motion, brightest first, with the move from each star to the pointing
+    tab = Table(dict(Source=[11, 22, 33], RA_ICRS=[358.6530, 358.6600, 358.6519], DE_ICRS=[41.8950, 41.8900, 41.8907],
+                     Gmag=[15.5, 12.1, 18.0], pmRA=[0.0, 3600.0, 0.0], pmDE=[0.0, 0.0, float("nan")]))
+    rows = S.rows_from_table(tab)
+    assert [r["source_id"] for r in rows] == ["11", "22", "33"] and rows[2]["pmdec_mas"] == 0.0
+    moved = S.at_epoch(rows[1], 2017.0)                                                    # 3.6"/yr east for one year
+    assert (moved["ra"] - rows[1]["ra"]) * 3600 * np.cos(np.radians(41.89)) == pytest.approx(3.6, abs=0.01) and moved["dec"] == rows[1]["dec"]
+    monkeypatch.setattr(S, "nearby_stars", lambda ra, dec, radius, gmax, year=None: sorted(rows, key=lambda r: r["gmag"]))
+    p1 = project.add_pointing(t["id"], pa=0)
+    c = project.offset_star_candidates(t["id"], pointing_id=p1["id"])
+    assert c["reference"]["name"] == p1["name"] and [s["source_id"] for s in c["stars"]] == ["22", "11"]   # 33 sits on the target itself: left out
+    s0 = c["stars"][0]
+    assert s0["sep_arcsec"] == pytest.approx((s0["raoffset"] ** 2 + s0["decoffset"] ** 2) ** 0.5, abs=0.1) and s0["raoffset"] < 0   # the star is east of the target
+    def offline(*a, **k):
+        raise RuntimeError("Offline mode is on")
+    monkeypatch.setattr(S, "nearby_stars", offline)
+    assert project.offset_star_candidates(t["id"])["message"] == "Offline mode is on"
+
+
+def test_night_reminders(project):
+    """The Tonight page's reminders come from the instrument; which ones are ticked is kept with the night."""
+    rid = project.create_run("reminders")["id"]
+    n = project.add_night(rid, "2026-03-10")
+    lists = project.console_state(rid, n["id"])["checklist"]
+    assert [s["key"] for s in lists] == ["start", "target", "end"] and [s["when"] for s in lists] == ["once", "each", "once"]
+    assert all(i["key"] and i["text"] for s in lists for i in s["items"])
+    assert any("MARK BASE" in i["text"] for i in lists[1]["items"]) and any("rotator" in i["text"] for i in lists[2]["items"])
+    project.update_night(n["id"], checklist={"start.oa_starlist": True})
+    project.update_night(n["id"], notes="clear")                      # other edits leave the ticks alone
+    assert project.get_run(rid)["nights"][0]["checklist"] == {"start.oa_starlist": True}

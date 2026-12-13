@@ -17,6 +17,7 @@ function schedPage() {
     configs: [], multi: [],
     typed: null, drag: null, dragIdx: null, dragStage: null, dropX: null, stdModal: false, stdPhase: "start", stdBands: {}, stdList: [], stdCfgName: "", stdCfg: null, maxAm: run.constraints.max_airmass || 2,
     async init() {
+      OP.onLeave(() => this.flush());
       this.$watch("$store.time", () => { this.blocks = this.blocks.slice(); this.replot(); });
       window.addEventListener("resize", () => this.replot());
       this.sched = await OP.get(`/api/runs/${OP.runId}/schedule`); this.schedId = this.sched.id;
@@ -79,8 +80,7 @@ function schedPage() {
     cursorLabel() {
       const ts = this.vis && this.vis.times_utc; if (!ts || this.cursor == null || !ts[this.cursor]) return "";
       const t = ts[this.cursor];
-      const other = OP.timeState().mode === "site" ? OP.t(t, { zone: "UTC", label: true }) : OP.t(t, { zone: OP.siteZone, label: true });
-      return `${OP.t(t, { label: true })} · ${other} · LST ${OP.fmtHours(OP.lst(new Date(t), OP.siteLon)).slice(0, 5)}`;
+      return OP.times(t, { lst: true });
     },
     plotOpts() {
       const keys = new Set(this.shownTargets());

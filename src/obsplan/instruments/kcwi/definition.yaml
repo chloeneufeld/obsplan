@@ -251,3 +251,30 @@ calibrations_typical:
   per_night:
     - {type: twilight_flat, count: 0, note: "optional; useful for illumination correction"}
   standards_per_configuration: 1
+
+# Reminders shown on the Tonight page. Steps in the "once" sections can be ticked off (kept per night);
+# the "each" section is repeated for every target and is only a reminder.
+# verified: false -- written down from observing at the telescope, not taken from Keck's documentation.
+night_checklist:
+  - key: start
+    title: Start of the night
+    when: once
+    items:
+      - {key: oa_starlist, text: "Go to the OA starlist: the tab right above the starlist."}
+      - {key: load_starlist, text: "Load your starlist: File on the starlist tab, then go through the directories to find yours."}
+      - {key: configurations, text: "Configurations: NAS mask OPEN, Kblue, and pwave and cwave set, for all of them."}
+      - {key: auto_object, text: "Blue exposure control GUI: tick “Automatically set object from telescope pointing information”."}
+  - key: target
+    title: At every target
+    when: each
+    items:
+      - {key: config, text: "Change the configuration, if this target uses another one."}
+      - {key: pa, text: "Change the PA."}
+      - {key: mark_base, text: "Ask the OA to MARK BASE after acquiring on the guider."}
+  - key: end
+    title: End of the night
+    when: once
+    items:
+      - {key: rotator, text: "Right-click any of the background windows → KCWI control menu → Disable KCWI rotator."}
+      - {key: shutdown, text: "Then, from the same menu: End of night shutdown."}
+      - {key: closed, text: "Make sure everything closes; close by hand whatever is left."}

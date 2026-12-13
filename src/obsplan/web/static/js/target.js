@@ -11,7 +11,7 @@ function targetPage() {
     // image
     img: blank(), imgPreset: OP.pref("imgPreset", "575|0.262"), imgCenter: null, qval: 20, _gen: 0,
     surveys: [{ key: "auto", label: "Legacy (newest)" }], survey: OP.pref("survey", "auto"),
-    vb: { x: 0, y: 0, w: 575, h: 575 }, layers: OP.pref("ptLayers", { slices: false, others: true, labels: true }),
+    vb: { x: 0, y: 0, w: 575, h: 575 }, layers: Object.assign({ slices: false, others: true, labels: true, guider: false, solo: false }, OP.pref("ptLayers", {})),
     // editing
     mode: "select", drag: null, hud: "", meas: [], measText: "", undoStack: [], redoStack: [],
     mos: { show: false, n_along: 3, n_across: 1, overlap: 2, pa: 0, preview: [] },
@@ -22,11 +22,25 @@ function targetPage() {
     reg: { show: false, text: "", file: "", items: [], warnings: [], cfg: null, error: "", busy: false },
     // target-level setup
     newCfg: { show: false, slicer: "medium", name: "" },
+    typed: null,
+    os: { open: false, busy: false, pid: null, ref: null, stars: [], message: "", radius: 180, gmax: 17, ra: "", dec: "", hover: null },
     pending: { cfg: null, rec: null, repeats: null },          // the setup chosen before the first pointing exists
     ex: null, exDirty: false, exEst: null, _exT: null,
     sw: { open: false, q: "", i: 0, pos: "" },
 
+    // Notes being typed, held with the target or pointing they belong to.  They are saved when the box is left and
+    // when another target or pointing is selected: selecting happens on the press of the mouse, before the box
+    // reports its change, so saving "the selected one" at that moment would write to the wrong place and lose the text.
+    draftNote(kind, obj, text) { this.typed = { kind, obj, text }; },
+    async flushNote() {
+      const d = this.typed; this.typed = null;
+      if (!d || d.text === (d.saved ?? d.obj._notes0 ?? "")) return;
+      const r = await OP.patch(d.kind === "t" ? `/api/targets/${d.obj.id}` : `/api/pointings/${d.obj.id}`, { notes: d.text || null });
+      d.obj.notes = r.notes; d.obj.revision = r.revision;
+      if (d.kind === "p") this.refreshSl();
+    },
     async init() {
+      this.$watch("selP", () => this.flushNote()); this.$watch("selT", () => this.flushNote());
       this.$watch("layers", (v) => OP.setPref("ptLayers", v), { deep: true });
       this.defn = await OP.instrument("kcwi");
       OP.get("/api/surveys").then((s) => { this.surveys = s; if (!this.ownName() && !s.some((x) => x.key === this.survey)) this.survey = "auto"; });
@@ -176,6 +190,31 @@ function targetPage() {
       this.loadSched();
     },
     exportReg() { location.href = `/api/targets/${this.selT.id}/regions.reg`; },
+    downloadCutout() { location.href = `/api/targets/${this.selT.id}/cutout.fits?${this.img.grid}&survey=${this.survey}`; },
+    // ---- offset stars: a bright star to acquire on, with the move from it to the pointing (for faint targets)
+    starsFor(p) { return this.pts.filter((x) => x.role === "offset" && x.offset_for_id === p.id); },
+    offsetText(p) { const e = p.raoffset, n = p.decoffset; return e == null ? "" : `${Math.abs(e).toFixed(2)}″ ${e >= 0 ? "E" : "W"}, ${Math.abs(n).toFixed(2)}″ ${n >= 0 ? "N" : "S"}`; },
+    async openOs(p) {
+      const ref = p && p.role === "science" ? p : this.sciFields()[0] || null;
+      Object.assign(this.os, { open: true, pid: ref ? ref.id : null, stars: [], message: "", ra: "", dec: "", hover: null });
+      await this.loadOs();
+    },
+    async loadOs() {
+      this.os.busy = true;
+      try {
+        const r = await OP.get(`/api/targets/${this.selT.id}/offset-stars?radius=${this.os.radius}&gmax=${this.os.gmax}` + (this.os.pid ? `&pointing_id=${this.os.pid}` : ""));
+        Object.assign(this.os, { ref: r.reference, stars: r.stars, message: r.message });
+      } catch (e) { this.os.message = e.message || "The star list could not be read."; } finally { this.os.busy = false; }
+    },
+    async addOs(st) {
+      const body = st ? { ra: st.ra, dec: st.dec, gmag: st.gmag, source_id: st.source_id } : { ra: this.os.ra.trim(), dec: this.os.dec.trim() };
+      if (!st && (!body.ra || !body.dec)) return OP.toast("Give the star's RA and Dec", "error");
+      const made = await OP.post(`/api/targets/${this.selT.id}/offset-stars`, Object.assign(body, { pointing_id: this.os.pid }));
+      this.pts = await OP.get(`/api/runs/${OP.runId}/pointings`);
+      if (this.selP) this.selP = this.pts.find((x) => x.id === this.selP.id) || null;
+      this.os.open = false; this.refreshSl();
+      OP.toast(`${made.name} added: ${this.offsetText(made)} from the star to ${this.os.ref ? this.os.ref.name : "the target"}`, "ok", 6000);
+    },
     // where this target is scheduled (every plan): windows on a night, and windows staged; listed under each pointing
     async loadSched() { try { this.sched = await OP.get(`/api/runs/${OP.runId}/pointings/schedule`); } catch (e) { /* the page works without it */ } },
     schedOf(p) { return (p && this.sched[p.id]) || { placed: [], queued: 0 }; },
@@ -528,12 +567,35 @@ function targetPage() {
       const sw = 1.6 / this.pxPerUnit(), fs = 11 / this.pxPerUnit();
       const mine = (id) => this.selT && id === this.selT.id;
       let s = "";
-      for (const t of this.targets.filter((x) => x.ra != null && (this.layers.others || mine(x.id)))) {
+      for (const t of this.targets.filter((x) => x.ra != null && (this.layers.others || mine(x.id)) && !(this.layers.solo && this.selP))) {
         const [x, y] = this.sky2svg(t.ra, t.dec), k = 7 / this.pxPerUnit();
         s += `<path d="M${x - k} ${y}h${2 * k}M${x} ${y - k}v${2 * k}" stroke="#fff" stroke-width="${sw * 0.7}" opacity="0.8"/>`;
       }
-      for (const p of this.pts.filter((x) => this.layers.others || mine(x.target_id))) {
+      // offset-star candidates, numbered as in the list, while that dialog is open
+      if (this.os.open) this.os.stars.forEach((st, k) => {
+        const [x, y] = this.sky2svg(st.ra, st.dec), hot = this.os.hover === k, rr = (hot ? 11 : 8) / this.pxPerUnit();
+        s += `<circle cx="${x}" cy="${y}" r="${rr}" fill="none" stroke="${OP.css("--warn")}" stroke-width="${hot ? sw * 1.6 : sw}"/>
+          <text x="${x + rr * 1.3}" y="${y}" fill="${OP.css("--warn")}" font-size="${fs}" dominant-baseline="middle" pointer-events="none" style="paint-order:stroke;stroke:#000;stroke-width:${fs * 0.25}px">${k + 1}</text>`;
+      });
+      const solo = this.layers.solo && this.selP ? this.selP.id : null;       // only the selected pointing, to acquire on
+      for (const p of this.pts.filter((x) => (this.layers.others || mine(x.target_id)) && (!solo || x.id === solo || x.offset_for_id === solo))) {
         const t = this.targets.find((x) => x.id === p.target_id); if (!t) continue;
+        if (p.role === "offset") {                             // an offset star: a ring on the star and a line to where it leads
+          const [x, y] = this.sky2svg(p.ra, p.dec), sel = this.selP && this.selP.id === p.id, rr = 8 / this.pxPerUnit(), col = OP.css("--warn");
+          const ref = this.pts.find((q) => q.id === p.offset_for_id) || (p.raoffset != null ? t : null);
+          if (ref && ref.ra != null) { const [rx, ry] = this.sky2svg(ref.ra, ref.dec); s += `<line x1="${x}" y1="${y}" x2="${rx}" y2="${ry}" stroke="${col}" stroke-width="${sw * 0.7}" stroke-dasharray="${4 * sw} ${3 * sw}" pointer-events="none"/>`; }
+          s += `<circle data-pid="${p.id}" cx="${x}" cy="${y}" r="${rr}" fill="${col}" fill-opacity="${sel ? 0.35 : 0.12}" stroke="${col}" stroke-width="${sel ? sw * 1.5 : sw}" style="cursor:move"/>`;
+          if (this.layers.labels) s += `<text x="${x + rr * 1.3}" y="${y}" fill="${col}" font-size="${fs}" dominant-baseline="middle" pointer-events="none" style="paint-order:stroke;stroke:#000;stroke-width:${fs * 0.25}px">${OP.esc(p.name.split("_").pop())}</text>`;
+          continue;
+        }
+        // guider view: the three slicers on this pointing, as on the KCWI guider display (the pointing's own one stays filled)
+        if (this.layers.guider) for (const [name, sl] of Object.entries(this.defn.slicers)) {
+          if (name === this.slicerOf(p)) continue;
+          const g = OP.footprint(this.defn, p.ra, p.dec, p.pa, name, false);
+          s += `<polygon points="${this.poly(g.corners)}" fill="none" stroke="#fff" stroke-opacity="0.75" stroke-width="${sw * 0.7}" stroke-dasharray="${3 * sw} ${2 * sw}" pointer-events="none"/>`;
+          const top = g.corners[0], [tx, ty] = this.sky2svg(top[0], top[1]);
+          if (this.layers.labels && this.selP && this.selP.id === p.id) s += `<text x="${tx}" y="${ty}" fill="#fff" fill-opacity="0.8" font-size="${fs * 0.8}" pointer-events="none" style="paint-order:stroke;stroke:#000;stroke-width:${fs * 0.2}px">${OP.esc(name)}</text>`;
+        }
         const fp = OP.footprint(this.defn, p.ra, p.dec, p.pa, this.slicerOf(p), this.layers.slices);
         const sel = this.selP && this.selP.id === p.id, col = p.role === "sky" ? OP.css("--sky") : OP.color(t.color);
         s += `<polygon data-pid="${p.id}" points="${this.poly(fp.corners)}" fill="${col}" fill-opacity="${sel ? 0.16 : 0.04}" stroke="${col}" stroke-width="${sel ? sw * 1.5 : sw}" ${p.role === "sky" ? `stroke-dasharray="${6 * sw} ${4 * sw}"` : ""} style="cursor:move"/>`;

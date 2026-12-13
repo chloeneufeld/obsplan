@@ -97,7 +97,7 @@ function visPage() {
     nightLine() {
       const n = this.v.night; if (!n) return "";
       const T = (x) => OP.t(x.utc);
-      return `Sunset ${T(n.sunset)} · 12° ${T(n.nautical[0])}–${T(n.nautical[1])} · 18° ${T(n.astronomical[0])}–${T(n.astronomical[1])} · sunrise ${T(n.sunrise)} ${OP.tzLabel(n.midnight.utc)} · Moon ${Math.round(n.moon_illumination * 100)}% · LST at midnight ${n.lst_midnight_h.toFixed(2)} h`;
+      return `Sunset ${T(n.sunset)} · 12° ${T(n.nautical[0])}–${T(n.nautical[1])} · 18° ${T(n.astronomical[0])}–${T(n.astronomical[1])} · sunrise ${T(n.sunrise)} ${OP.tzLabel(n.midnight.utc)} · Moon ${Math.round(n.moon_illumination * 100)}% · midnight ${OP.times(n.midnight.utc, { lst: true })}`;
     },
     sorted() {
       const k = this.sortKey, ts = (this.v.targets || []).slice();
@@ -130,8 +130,7 @@ function visPage() {
     },
     cursorLabel() {
       const u = this.v.times_utc; if (!u) return ""; const iso = u[this.cursor];
-      const other = OP.timeState().mode === "site" ? OP.t(iso, { zone: "UTC", label: true }) : OP.t(iso, { zone: OP.siteZone, label: true });
-      return `${OP.t(iso, { label: true })} · ${other} · LST ${OP.fmtHours(OP.lst(new Date(iso), OP.siteLon)).slice(0, 5)}`;
+      return OP.times(iso, { lst: true });
     },
     plotOpts() {
       return { mode: this.ymode, maxAm: this.maxAm, show: (t) => this.shown[t.name], focus: this.ctxName(), blocks: this.blocks, cursor: this.cursor,

@@ -9,7 +9,7 @@ Project service (project/service.py): the single place where state changes
    ├── astronomy/    pure functions (coords, footprints, visibility, lines)
    ├── instruments/  KCWI adapter (geometry, validation, coverage, timing, calibrations, standards)
    ├── scheduler/    validate_blocks (hard constraints, short-window warning, setup changes)
-   ├── surveys/      Legacy cutouts + cache;  resolvers/ NED;  catalog/ import
+   ├── surveys/      Legacy cutouts + cache;  resolvers/ NED;  catalog/ import, Gaia stars
    └── exporters/    starlist, charts, regions
 SQLite (project/models.py)            File cache (~/.obsplan/cache)
 ```
@@ -33,6 +33,8 @@ SQLite (project/models.py)            File cache (~/.obsplan/cache)
 * A science block is a **window of one night for one target** (`blocks.target_id`): a start and a length chosen by the observer, kept to the minute. It covers all of the target's pointings; nothing is scheduled per pointing. A block without a night is *staged*. A target can have several windows.
 * Exposure presets and configurations stay on the pointings. `Project._target_plan` gathers them per target: the pointings in order, the time they would take with overheads (`needed_s`) and the sequence of setups. That is a reminder (window panel, Tonight, printed plan, observing-log rows) and the basis of one warning: a target whose windows over the whole plan add up to less than 90% of `needed_s`. It never sets or changes a window, except as the suggested length of a staged window until it is first put on a night.
 * A window can be narrowed: `blocks.configuration_id` observes it in that setup instead of the pointings' own, and `blocks.only_pointings` limits it to some pointings. Windows of one target with the same setup and pointings (`window_key`) are judged together for length; others separately. This is how a pointing that needs two setups is planned: a second window for its target.
+* An offset star is a pointing with role `offset`. `pointings.offset_for_id` names the pointing it leads to; `raoffset`/`decoffset` (arcsec, east/north positive, star → pointing) are derived from the two positions and refreshed by `Project._refresh_offsets` when either moves. Without a link the stored offsets are left as typed. Candidates come from `catalog/stars.py` (Gaia DR3 through VizieR, moved to the current epoch, cached under the cache folder); the lookup raises `RuntimeError` when offline and the page then offers manual entry.
+* `nights.checklist` holds the ticked reminders of the Tonight page as `{"section.item": true}`. The lists themselves are instrument knowledge: `night_checklist` in the instrument's `definition.yaml`, returned with the console state.
 * Setup changes are reported by `validate_blocks` as `switches` (between blocks, and between the pointings of one target), with the estimated time to allow. They are information, not issues.
 * Standards, calibrations and buffers are blocks without a target.
 * Databases written before 0.12 scheduled single pointings (`blocks.pointing_id`). `Project._convert_pointing_blocks` merges those into target windows whenever a database is opened or an archive imported; it does nothing once none are left.

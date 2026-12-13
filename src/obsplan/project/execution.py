@@ -87,4 +87,5 @@ class ExecutionMixin:
                         issues_if_now=check_interval(dict(ra=cur["ra"], dec=cur["dec"]), now, end, site,
                                                      cons.merged(cur.get("target_constraints") or {})))
         return dict(night=n, window=self.night_window(n, site.key, cons.twilight), now_utc=_iso(now), blocks=placed,
+                    checklist=self.instrument(run_id).definition.get("night_checklist", []),
                     next_id=cur["id"] if cur else None, current=info, twilight=night_times(n["date"], site).to_dict(site))

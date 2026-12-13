@@ -35,7 +35,7 @@ What each number and convention rests on, and what still needs to be confirmed b
 
 ## Starlist format
 
-Rules come from https://www2.keck.hawaii.edu/observing/starlist.html: name in columns 1–16 (≤ 15 characters), RA from column 17, `-00` for declinations between 0 and −1, no spaces around `=`, `pmra` in s/yr, `pmdec` in ″/yr, `raoffset`/`decoffset` in ″ (+ is E/N). The writer reproduces existing precise-style starlist lines byte for byte (see `tests/test_catalog_starlist.py`).
+Rules come from https://www2.keck.hawaii.edu/observing/starlist.html: name in columns 1–16 (≤ 15 characters), RA from column 17, `-00` for declinations between 0 and −1, no spaces around `=`, `pmra` in s/yr, `pmdec` in ″/yr, `raoffset`/`decoffset` in ″ (+ is E/N). The writer reproduces existing precise-style starlist lines byte for byte (see `tests/test_catalog_starlist.py`). An offset star's line carries the star's coordinates and the move from the star to the pointing, with the comment form of Keck's examples; the arithmetic is tested (`tests/test_blocks.py`), the Gaia lookup itself was written without network access and is **not yet run against VizieR**.
 
 ## Network services (not exercised during development)
 

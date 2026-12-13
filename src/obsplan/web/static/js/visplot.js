@@ -49,7 +49,7 @@
       for (const e of n.astronomical || []) vl(e, "--accent", 1.1, "dash");
     }
     const hline = (y, color, dash, width = 1) => sh.push({ type: "line", xref: "paper", x0: 0, x1: 1, y0: y, y1: y, line: { color, width, dash } });
-    if (o.amLimit !== false) hline(alt ? amAlt(o.maxAm) : o.maxAm, OP.css("--warn"), "dash", 1.2);
+    if (o.amLimit !== false) hline(alt ? amAlt(o.maxAm) : o.maxAm, OP.css("--err"), "dot", 1.4);      // not dashed yellow: that is how standard stars are drawn
     const lim = v.limits;
     if (lim && o.limits !== false) {
       const els = [lim.min_elevation_deg, ...(lim.zones || []).map((z) => z.min_elevation_deg)];
@@ -122,7 +122,7 @@
       for (const [k, t, col] of [["civil", "6°", "--muted"], ["nautical", "12°", "--accent"], ["astronomical", "18°", "--accent"]])
         for (const e of n[k] || []) lab(e, t, col);
     }
-    if (!alt && o.amLimit !== false) ann.push({ xref: "paper", x: 0.01, xanchor: "left", y: o.maxAm, yshift: 8, text: `your limit ${o.maxAm}`, showarrow: false, font: { size: 9, color: OP.css("--warn") } });
+    if (!alt && o.amLimit !== false) ann.push({ xref: "paper", x: 0.01, xanchor: "left", y: o.maxAm, yshift: 8, text: `your limit ${o.maxAm}`, showarrow: false, font: { size: 9, color: OP.css("--err") } });
     const lim = v.limits;
     if (lim && alt && o.limits !== false) for (const z of [{ e: lim.min_elevation_deg, l: `${lim.min_elevation_deg}° limit` }, ...(lim.zones || []).map((z) => ({ e: z.min_elevation_deg, l: `${z.min_elevation_deg}° az ${z.az_min}–${z.az_max}° (setting side)` }))])
       ann.push({ xref: "paper", x: 0.005, xanchor: "left", y: z.e, yshift: 7, text: z.l, showarrow: false, font: { size: 9, color: OP.css("--err") } });
@@ -179,15 +179,30 @@
     for (const alt of [30, 60]) s += `<circle r="${r(alt)}" fill="none" stroke="${c("--border")}" stroke-dasharray="3 3"/><text x="3" y="${-r(alt) + 10}" font-size="8" fill="${c("--faint")}">${alt}°</text>`;
     if (o.amLimit !== false) {
       const amAlt = 90 - (Math.acos(1 / o.maxAm) * 180) / Math.PI;
-      s += `<circle r="${r(amAlt)}" fill="none" stroke="${c("--warn")}" stroke-dasharray="4 4"/><text x="4" y="${-r(amAlt) - 3}" font-size="9" fill="${c("--warn")}">airmass ${o.maxAm}</text>`;
+      // below your airmass limit: a grey wash outside a thin dotted circle (not a dashed yellow line, which reads as a standard star's track)
+      s += `<path d="M${-R} 0A${R} ${R} 0 1 0 ${R} 0A${R} ${R} 0 1 0 ${-R} 0ZM${-r(amAlt)} 0A${r(amAlt)} ${r(amAlt)} 0 1 1 ${r(amAlt)} 0A${r(amAlt)} ${r(amAlt)} 0 1 1 ${-r(amAlt)} 0Z" fill="${c("--muted")}" fill-opacity="0.10" fill-rule="evenodd"/>
+        <circle r="${r(amAlt)}" fill="none" stroke="${c("--muted")}" stroke-width="0.8" stroke-dasharray="1 3"/><text x="4" y="${-r(amAlt) - 3}" font-size="9" fill="${c("--muted")}">airmass ${o.maxAm}</text>`;
     }
     if (o.limits !== false) {
       const L = v.limits, limAt = (az) => { let e = L ? L.min_elevation_deg : 18; for (const z of (L && L.zones) || []) if (az >= z.az_min && az <= z.az_max) e = Math.max(e, z.min_elevation_deg); return e; };
       let lp = ""; for (let az = 0; az <= 360; az += 1) { const [x, y] = P(limAt(az), az); lp += (az ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1); }
-      s += `<path d="${lp}Z" fill="none" stroke="${c("--err")}" stroke-width="0.9"/>`;
+      // where the telescope cannot point: filled, from the limit out to the horizon
+      s += `<path d="M${-R} 0A${R} ${R} 0 1 0 ${R} 0A${R} ${R} 0 1 0 ${-R} 0Z${lp}Z" fill="${c("--err")}" fill-opacity="0.16" fill-rule="evenodd"/><path d="${lp}Z" fill="none" stroke="${c("--err")}" stroke-width="1.2"/>
+        <text x="${-R + 6}" y="${R - 6}" font-size="9" fill="${c("--err")}">pointing limit</text>`;
     }
     for (const [lab, az] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) { const [x, y] = P(-8, az); s += `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="middle" font-size="12" fill="${c("--muted")}">${lab}</text>`; }
     const i = o.cursor;
+    // the Moon: its path while it is up, and where it is at the chosen time
+    if (o.moon !== false && v.moon_az && v.moon_alt) {
+      const mc = OP.moonTint(v).color; let d = "", pen = false;
+      v.moon_alt.forEach((a, k) => { if (a > 0) { const [x, y] = P(a, v.moon_az[k]); d += (pen ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1); pen = true; } else pen = false; });
+      if (d) s += `<path d="${d}" fill="none" stroke="${mc}" stroke-width="1.2" stroke-dasharray="1 4" stroke-linecap="round" opacity="0.8"/>`;
+      if (i != null && v.moon_alt[i] > 0) {
+        const [x, y] = P(v.moon_alt[i], v.moon_az[i]), f = (v.night && v.night.moon_illumination) || 0;
+        s += `<g><title>Moon, ${Math.round(f * 100)}% illuminated, altitude ${Math.round(v.moon_alt[i])}°</title><circle cx="${x}" cy="${y}" r="7" fill="${mc}" fill-opacity="${0.35 + 0.65 * f}" stroke="${mc}" stroke-width="1.2"/>
+          <text x="${x + 10}" y="${y + 3}" font-size="10" fill="${mc}">Moon</text></g>`;
+      }
+    }
     for (const t of v.targets.filter(show)) {
       const focus = o.focus && t.name === o.focus;
       const pts = t.altitude.map((a, k) => (a > 0 && v.sun_alt[k] < -6 ? P(a, t.azimuth[k]) : null));

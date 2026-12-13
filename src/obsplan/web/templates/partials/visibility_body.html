@@ -17,7 +17,7 @@
       <div x-show="tab==='airmass'"><div id="amplot" class="plot" style="height:{{ '360px' if embedded else '430px' }}"></div>
         <div class="small faint" x-show="v.limits" x-text="limitNote()"></div></div>
       <div x-show="tab==='sky'" style="display:grid;place-items:center"><svg id="skyview" viewBox="-230 -230 460 460" style="width:min(100%,520px)" x-html="skySvg()"></svg>
-        <div class="small faint">Zenith at center, north up, east left · rings at 30° and 60° · dashed: max airmass · red: telescope pointing limit</div></div>
+        <div class="small faint">Zenith at center, north up, east left · rings at 30° and 60° · grey: beyond your airmass limit · red: where the telescope cannot point · dotted track: the Moon</div></div>
       <div class="cursorbar"><input id="vcursor" class="cursor-range" type="range" min="0" :max="(v.times_utc||[]).length-1" x-model.number="cursor" @input="moveCursor()"
         :style="tab==='sky' ? 'margin-left:0;width:100%' : ''"></div>
       <div class="row small" style="margin-top:2px"><span class="muted">Time cursor</span><span class="grow"></span><b class="mono" x-text="cursorLabel()"></b></div>

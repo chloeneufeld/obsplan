@@ -30,6 +30,8 @@
     <span class="spacer"></span>
     <span class="saving" data-saving></span>
     {% if run %}<span class="ctx muted">{{ site_short }} · {{ run.instrument|upper }}{% if run.instrument == "kcwi" %}+KCRM{% endif %}</span>{% endif %}
+    <span class="ctx nowclock" x-data="{ now: new Date().toISOString() }" x-init="setInterval(() => { now = new Date().toISOString(); }, 10000)"
+      title="The time now: at the telescope, in UT and where you are" x-text="($store.time.site, 'Now ' + OP.times(now))"></span>
     <span class="ctx row" x-data title="Time zone for every time in the app">
       <span class="muted small">Time</span>
       <select :value="$store.time.mode" @change="OP.setTimeMode($event.target.value)">

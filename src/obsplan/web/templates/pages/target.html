@@ -59,7 +59,7 @@
           <label class="f">Max airmass<input type="number" step="0.1" :value="(selT.constraints||{}).max_airmass ?? ''" placeholder="run default" @change="setCons('max_airmass', $event.target.value)"></label>
           <label class="f">Min Moon distance (°)<input type="number" :value="(selT.constraints||{}).min_moon_sep_deg ?? ''" placeholder="run default" @change="setCons('min_moon_sep_deg', $event.target.value)"></label>
           <label class="f span2">Lines of interest<input :value="(selT.lines||[]).join(', ')" placeholder="Halpha, OIII5007" @change="selT.lines = $event.target.value.split(',').map(s=>s.trim()).filter(Boolean); saveT(['lines'])"></label>
-          <label class="f span2">Notes<textarea rows="2" x-model="selT.notes" @change="saveT(['notes'])"></textarea></label>
+          <label class="f span2">Notes<textarea rows="2" :value="selT.notes || ''" @focus="selT._notes0 = selT.notes || ''" @input="draftNote('t', selT, $event.target.value)" @change="flushNote()" @blur="flushNote()"></textarea></label>
         </div>
         <datalist id="tgroups"><template x-for="g in groups()"><option :value="g"></option></template></datalist>
         <table class="t small" x-show="Object.keys(selT.metadata||{}).length" style="margin-top:8px">
@@ -92,6 +92,10 @@
         <div class="row small" style="margin-top:8px">
           <a :href="`/api/targets/${selT.id}/chart.png?survey=${surveyKey()}`" target="_blank" title="Finding chart with every pointing of this target">Finding chart ↗</a>
           <a :href="legacyLink()" target="_blank" rel="noopener" title="This field in the Legacy Survey viewer, with the pointing centers marked">Legacy viewer ↗</a></div>
+        <div class="row small" style="margin-top:6px"><span class="muted">Survey image</span>
+          <button class="sm" @click="downloadCutout()" :disabled="!!ownName() || !img.wcs || (img.prov && img.prov.synthetic)" title="Save the survey cutout now shown (this field and size) as a FITS file with its WCS, one plane per band, for DS9">Download cutout (FITS)</button></div>
+        <div class="row small" style="margin-top:6px"><span class="muted">Faint target</span>
+          <button class="sm" @click="openOs(selP)" title="Choose a bright star nearby to acquire on. The starlist then gets a line at the star with raoffset and decoffset: the move from the star to the pointing.">Offset star…</button></div>
         <div class="row small" style="margin-top:6px"><span class="muted">DS9 regions</span>
           <button class="sm" @click="openReg()" title="Add pointings from a DS9 region file">Import…</button>
           <button class="sm" @click="exportReg()" :disabled="!fieldsOf().length" title="Save this target's pointings as a DS9 region file (fk5 polygons; sky pointings dashed yellow) to check them in DS9. Import reads the same file back.">Export</button></div>
@@ -209,6 +213,8 @@
           <label class="inline"><input type="checkbox" x-model="layers.labels">Pointing labels</label>
           <label class="inline"><input type="checkbox" x-model="layers.slices">Slices</label>
           <label class="inline"><input type="checkbox" x-model="layers.others">Other targets' pointings</label>
+          <label class="inline" title="Outline all three slicers (large, medium, small) on each pointing, as the KCWI guider display does, to judge exactly where the field falls"><input type="checkbox" x-model="layers.guider">Guider view: all three slicers</label>
+          <label class="inline" title="Hide every pointing but the selected one (and its offset stars), to see only the one you are acquiring"><input type="checkbox" x-model="layers.solo">Only the selected pointing</label>
           <label class="inline" x-show="survey!=='galex' && !ownName()">Stretch <input type="range" min="4" max="60" x-model.number="qval" @change="loadImage()"></label>
           <button class="sm danger" x-show="ownName()" @click="removeOwn()" x-text="ownIsLinked() ? 'Unlink this image' : 'Remove this image'"></button>
         </div></details>
@@ -290,7 +296,12 @@
               :title="selP.locked ? 'Unlock so it can be moved again' : 'Lock so it cannot be moved by accident'" x-text="selP.locked ? 'Locked' : 'Lock position'"></button></label>
           </div>
           <div class="msg warning small" x-show="defn && !defn.geometry.pa_convention_verified">The position-angle convention in the instrument definition is not verified on sky.</div>
-          <div class="small muted" x-show="selP.raoffset!=null" x-text="`Offset star: raoffset=${selP.raoffset} decoffset=${selP.decoffset}`"></div>
+          <div class="small muted" x-show="selP.role==='offset' && selP.raoffset!=null" x-text="`Offset star: from it, move ${offsetText(selP)} to reach ${selP.offset_for_id ? nameOf(selP.offset_for_id) : selT.name}. In the starlist: raoffset=${selP.raoffset} decoffset=${selP.decoffset}`"></div>
+          <section class="part" x-show="selP.role==='science'">
+            <div class="part-h"><h3>Offset stars</h3></div>
+            <template x-for="st in starsFor(selP)" :key="st.id"><div class="row small"><a href="#" class="grow" @click.prevent="selP = st" x-text="st.name"></a><span class="muted" x-text="offsetText(st)" title="the move from the star to this pointing"></span><button class="sm ghost" @click="selP = st; $nextTick(() => remove())" title="Remove this offset star">✕</button></div></template>
+            <div class="row"><button class="sm" @click="openOs(selP)">Find an offset star…</button><span class="faint small" x-show="!starsFor(selP).length">for a target too faint to acquire on</span></div>
+          </section>
 
           <section class="part" x-show="selP.role!=='offset'">
             <div class="part-h"><h3 x-text="selP.role==='sky' ? 'Sky for' : 'Sky pointings'"></h3></div>
@@ -341,7 +352,7 @@
           </section>
 
           <section class="part">
-            <label class="f">Notes<textarea rows="2" x-model="selP.notes" @change="save({notes: selP.notes})"></textarea></label>
+            <label class="f">Notes<textarea rows="2" :value="selP.notes || ''" @focus="selP._notes0 = selP.notes || ''" @input="draftNote('p', selP, $event.target.value)" @change="flushNote()" @blur="flushNote()"></textarea></label>
             <div class="row" style="margin-top:10px">
               <button class="sm" @click="duplicate()" title="Copy this pointing one slice length along its angle (D)">Duplicate</button>
               <button class="sm" @click="openMosaic()" x-show="selP.role==='science'" title="A grid of pointings around this one">Mosaic…</button>
@@ -389,6 +400,30 @@
   </div>
 
   <!-- mosaic -->
+  <div class="modal-bg low" x-show="os.open" @click.self="os.open=false">
+    <div class="modal" style="width:560px">
+      <div class="row"><h2 style="margin:0" x-text="'Offset star for ' + (os.ref ? os.ref.name : (selT ? selT.name : ''))"></h2><span class="grow"></span><button class="sm ghost" @click="os.open=false">✕</button></div>
+      <div class="small muted" style="margin:4px 0 8px">Pick a bright star to acquire on. The starlist gets a line at the star's position with <span class="mono">raoffset</span> and <span class="mono">decoffset</span>: the move from the star to the pointing, in arcseconds (east and north positive). The stars are circled and numbered on the image.</div>
+      <div class="row small" style="gap:12px">
+        <label class="inline" x-show="sciFields().length > 1">Leads to <select x-model.number="os.pid" @change="loadOs()"><template x-for="q in sciFields()" :key="q.id"><option :value="q.id" x-text="q.name" :selected="q.id===os.pid"></option></template></select></label>
+        <label class="inline">Within <select x-model.number="os.radius" @change="loadOs()"><option value="120">2′</option><option value="180">3′</option><option value="300">5′</option><option value="480">8′</option></select></label>
+        <label class="inline">Brighter than G <select x-model.number="os.gmax" @change="loadOs()"><option value="15">15</option><option value="16">16</option><option value="17">17</option><option value="18">18</option><option value="19">19</option></select></label>
+        <span class="faint" x-show="os.busy">asking Gaia…</span></div>
+      <div class="msg warning small" x-show="os.message" style="margin-top:8px"><span class="ic">!</span><span x-text="os.message"></span></div>
+      <div class="scroll" style="max-height:280px;margin-top:8px" x-show="os.stars.length">
+        <table class="t small"><thead><tr><th>#</th><th class="num" title="Gaia G magnitude">G</th><th class="num">Distance</th><th>From the star, move</th><th class="num mono">raoffset</th><th class="num mono">decoffset</th><th></th></tr></thead>
+          <template x-for="(st,k) in os.stars" :key="st.source_id"><tr @mouseenter="os.hover=k" @mouseleave="os.hover=null">
+            <td x-text="k+1"></td><td class="num" x-text="st.gmag.toFixed(1)"></td><td class="num" x-text="st.sep_arcsec.toFixed(0) + '″'"></td>
+            <td x-text="offsetText(st)"></td><td class="num mono" x-text="st.raoffset.toFixed(2)"></td><td class="num mono" x-text="st.decoffset.toFixed(2)"></td>
+            <td><button class="sm" @click="addOs(st)">Use</button></td></tr></template></table>
+      </div>
+      <div class="row small" style="margin-top:10px;gap:8px"><span class="muted">or a star of your own</span>
+        <input class="mono" x-model="os.ra" placeholder="RA  12:34:56.78" style="width:150px"><input class="mono" x-model="os.dec" placeholder="Dec  +12:34:56.7" style="width:150px">
+        <button class="sm" @click="addOs(null)">Add</button></div>
+      <div class="faint small" style="margin-top:8px">Gaia DR3 positions, moved to today with each star's proper motion. Check the star on the image before relying on it: a close pair or a galaxy nucleus makes a poor acquisition star.</div>
+    </div>
+  </div>
+
   <div class="modal-bg low" x-show="mos.show" @click.self="mos.show=false; mos.preview=[]">
     <div class="modal" style="width:440px">
       <h2>Mosaic around <span x-text="selP && selP.name"></span></h2>
