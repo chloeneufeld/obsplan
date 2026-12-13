@@ -21,7 +21,7 @@ import datetime as dt
 from sqlalchemy import (JSON, Boolean, Float, ForeignKey, Integer, String, Text, DateTime, UniqueConstraint)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-SCHEMA_VERSION = 6   # 6: blocks are per-target windows; 5: exposure-block repeats; 3: per-run exposure identity + provenance (Alembic from here on); 4: night_logs
+SCHEMA_VERSION = 7   # 7: a window's own setup and pointings; 6: blocks are per-target windows; 5: exposure-block repeats; 3: per-run exposure identity + provenance (Alembic from here on); 4: night_logs
 
 
 def _now():
@@ -219,6 +219,10 @@ class ObservationBlock(Revisioned, Base):
     # A science block is a window of the night for one target (all of its pointings).  ``pointing_id`` is only
     # set on blocks written before 0.12, which scheduled each pointing; those are merged into windows when opened.
     target_id: Mapped[int | None] = mapped_column(ForeignKey("targets.id"), nullable=True)
+    # A window normally covers every pointing of its target, each in the setup set on the pointing.  Either can be
+    # narrowed for one window: ``configuration_id`` observes the window in that setup instead, and ``only_pointings``
+    # (ids) limits it to some pointings.  So a pointing that needs two setups gets a second window for its target.
+    only_pointings: Mapped[list | None] = mapped_column(JSON, nullable=True)
     pointing_id: Mapped[int | None] = mapped_column(ForeignKey("pointings.id"), nullable=True)
     standard_name: Mapped[str | None] = mapped_column(String, nullable=True)
     configuration_id: Mapped[int | None] = mapped_column(ForeignKey("configurations.id"), nullable=True)

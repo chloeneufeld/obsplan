@@ -121,7 +121,7 @@ def block_recipe(b):
 
 POINT_F = ["id", "target_id", "name", "ra", "dec", "pa", "role", "configuration_id", "recipe_id", "repeats", "raoffset",
            "decoffset", "locked", "order", "desired_time_s", "chart_reviewed", "notes", "revision"]
-BLOCK_F = ["id", "schedule_id", "night_id", "kind", "label", "target_id", "pointing_id", "standard_name", "configuration_id",
+BLOCK_F = ["id", "schedule_id", "night_id", "kind", "label", "target_id", "only_pointings", "pointing_id", "standard_name", "configuration_id",
            "recipe_id", "repeats", "start_utc", "duration_s", "duration_from_recipe", "locked", "status", "notes", "revision",
            "actual_start_utc", "actual_end_utc"]
 GROUP_F = ["id", "run_id", "name", "kind", "color", "required_complete", "notes", "revision"]
@@ -1140,15 +1140,21 @@ class Project(ExecutionMixin):
                 o.active = o.id == sv.id
 
     # ------------------------------------------------------------ blocks: windows of the night
-    def _target_plan(self, t: Target, inst, default_cfg, default_rec) -> dict:
+    def _target_plan(self, t: Target, inst, default_cfg, default_rec, setup=None, only=None) -> dict:
         """What a target needs on sky, from its pointings: each pointing with its setup and planned exposures (a
         reminder for the plan, nothing is scheduled from it), the time they would take together with overheads,
-        and the setups in the order they are used.  A window is compared with ``needed_s``; its length is yours."""
-        rows, seq, total, integ = [], [], 0.0, 0.0
-        for p in sorted(t.pointings, key=lambda p: (p.order or 0, p.id)):
-            if p.role not in ("science", "sky"):
+        and the setups in the order they are used.  A window is compared with ``needed_s``; its length is yours.
+
+        For one window: ``setup`` (a configuration) replaces the setups of the pointings, and ``only`` (pointing
+        ids) limits it to those pointings; the others are listed in ``other_pointings``."""
+        rows, seq, total, integ, others = [], [], 0.0, 0.0, []
+        every = [p for p in sorted(t.pointings, key=lambda p: (p.order or 0, p.id)) if p.role in ("science", "sky")]
+        only = {int(i) for i in only or []} & {p.id for p in every}          # ids of pointings since deleted are ignored
+        for p in every:
+            if only and p.id not in only:
+                others.append(dict(id=p.id, name=p.name, role=p.role))
                 continue
-            cfg = p.configuration or default_cfg
+            cfg = setup or p.configuration or default_cfg
             row = dict(id=p.id, name=p.name, role=p.role, ra=p.ra, dec=p.dec, pa=p.pa, notes=p.notes or "",
                        rotdest=inst.rotdest_for(p.pa) if p.pa is not None and hasattr(inst, "rotdest_for") else None,
                        configuration_id=cfg.id if cfg else None, configuration_name=cfg.name if cfg else None,
@@ -1179,7 +1185,7 @@ class Project(ExecutionMixin):
         change = float(inst.overheads().get("configuration_change_s") or 0.0)
         needed = total + change * max(len(seq) - 1, 0)
         n_sci = sum(1 for r in rows if r["role"] == "science")
-        return dict(pointings=rows, n_science=n_sci, needed_s=round(needed, 1) if n_sci and total else None,
+        return dict(pointings=rows, other_pointings=others, n_science=n_sci, needed_s=round(needed, 1) if n_sci and total else None,
                     integration_s=round(integ, 1),
                     suggested_s=float(max(600, -(-needed // 300) * 300)) if total else 3600.0,
                     configuration_sequence=seq, configuration_ids=[c[0] for c in seq],
@@ -1191,9 +1197,13 @@ class Project(ExecutionMixin):
         t = b.target or (b.pointing.target if b.pointing else None)
         if t is not None:                                   # a window of the night for a target
             plans = plans if plans is not None else {}
-            if t.id not in plans:
-                plans[t.id] = self._target_plan(t, inst, default_cfg, min(t.run.recipes, key=lambda r: r.id, default=None))
-            plan = plans[t.id]
+            # windows of one target with the same setup and pointings are one job (and are judged together)
+            key = (t.id, b.configuration_id, tuple(sorted(int(i) for i in b.only_pointings or [])))
+            if key not in plans:
+                plans[key] = self._target_plan(t, inst, default_cfg, min(t.run.recipes, key=lambda r: r.id, default=None),
+                                               setup=b.configuration, only=b.only_pointings)
+            plan = plans[key]
+            d.update(window_key="|".join(str(k) for k in key), setup_id=b.configuration_id)
             first = next((p for p in plan["pointings"] if p["role"] == "science"), None)
             d.update(plan)
             d.update(kind="science", label=t.name, target_id=t.id, target_name=t.name, color=t.color, priority=t.priority,
@@ -1275,8 +1285,8 @@ class Project(ExecutionMixin):
             self._settle(s, b, inst, dc)
             return self._block_dict(s, b, inst, dc)
 
-    _BLOCK_EDIT = ["night_id", "label", "configuration_id", "start_utc", "duration_s", "duration_from_recipe", "locked",
-                   "status", "notes"]
+    _BLOCK_EDIT = ["night_id", "label", "configuration_id", "only_pointings", "start_utc", "duration_s", "duration_from_recipe",
+                   "locked", "status", "notes"]
 
     def update_block(self, block_id, revision=None, confirm_resize=False, **fields) -> dict:
         """Move, lengthen or annotate a block.  Times are kept to the minute; any length is accepted."""
@@ -1287,6 +1297,10 @@ class Project(ExecutionMixin):
                 raise ValidationError(f"Block {b.label or b.id} is locked")
             if fields.get("start_utc"):
                 fields["start_utc"] = _minute(fields["start_utc"])
+            if "only_pointings" in fields:               # all of them is the same as no choice
+                ids = sorted({int(i) for i in fields["only_pointings"] or []})
+                every = {p.id for p in b.target.pointings if p.role in ("science", "sky")} if b.target else set()
+                fields["only_pointings"] = None if not ids or set(ids) >= every else [i for i in ids if i in every] or None
             if fields.get("duration_s") is not None:
                 fields["duration_s"] = _whole_minutes(fields["duration_s"])
                 fields["duration_from_recipe"] = False
@@ -1386,10 +1400,10 @@ class Project(ExecutionMixin):
         w = self.night_window(n, site.key, cons.twilight)
         every = self.list_blocks(run_id, schedule_id)
         blocks = [b for b in every if b["night_id"] == night_id]
-        windows = {}                                     # per target: its windows on all nights of this plan
+        windows = {}                                     # per target (and setup / pointings, where a window has its own): its windows on all nights
         for b in every:
             if b.get("target_id") and b["night_id"] and b["start_utc"]:
-                windows.setdefault(b["target_id"], []).append(b["duration_s"])
+                windows.setdefault(b["window_key"], []).append(b["duration_s"])
         inst = self.instrument(run_id)
         return validate_blocks(blocks, w, site, cons, inst, target_windows=windows,
                                standards_needed=self._configs_needing_standards(run_id, schedule_id, every))

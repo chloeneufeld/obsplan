@@ -119,8 +119,27 @@ function schedPage() {
     switchesBefore(b) { return ((this.val && this.val.switches) || []).filter((s) => s.block_id === b.id && !s.within); },
     switchesIn(b) { return ((this.val && this.val.switches) || []).filter((s) => s.block_id === b.id && s.within); },
     swText(s) { return `${s.from_name} → ${s.to_name}` + (s.minutes ? ` · allow about ${s.minutes} min` : ""); },
-    // "3 pointings · needs ~1h25", for a block or a target row
-    needText(n, needed) { return (n ? `${n} pointing${n === 1 ? "" : "s"}` : "no pointings yet") + (needed ? ` · needs ~${OP.fmtDur(needed)}` : ""); },
+    // "3 pointings · needs 1.4 h (85 min)", for a row in a list
+    needText(n, needed) { return (n ? `${n} pointing${n === 1 ? "" : "s"}` : "no pointings yet") + (needed ? ` · needs ${(needed / 3600).toFixed(1)} h (${Math.round(needed / 60)} min)` : ""); },
+    // the same in full, for the selected window: "needs 1.4 hours (85 minutes) for 3 pointings"
+    needFull(n, needed) {
+      const pts = `${n} pointing${n === 1 ? "" : "s"}`; if (!n) return "no pointings yet"; if (!needed) return pts;
+      const h = (needed / 3600).toFixed(1), m = Math.round(needed / 60);
+      return `needs ${h} hour${h === "1.0" ? "" : "s"} (${m} minute${m === 1 ? "" : "s"}) for ${pts}`;
+    },
+    // a window of its own: another setup than the pointings', or only some of the pointings
+    async setWindowSetup(id) { await this.patch({ configuration_id: +id || null }); },
+    async togglePointing(id, on) {
+      const now = new Set(this.selB.pointings.map((q) => q.id)); if (on) now.add(id); else now.delete(id);
+      if (!now.size) { OP.toast("A window needs at least one pointing", "error"); await this.loadNight(); return; }
+      await this.patch({ only_pointings: [...now] });
+    },
+    async anotherWindow() {
+      const r = await OP.post(`/api/runs/${OP.runId}/stage`, { target_ids: [this.selB.target_id], schedule_id: this.schedId, again: true });
+      await this.loadNight(); if (r[0]) { this.select(this.all.find((b) => b.id === r[0].id)); OP.toast(`Another window for ${r[0].label} is staged: choose its setup and pointings`, "ok"); }
+    },
+    // what tells two windows of one target apart, for the lists
+    ownText(b) { return [b.setup_id ? b.configuration_name : "", (b.other_pointings || []).length ? `${b.pointings.length} of ${b.pointings.length + b.other_pointings.length} pointings` : ""].filter(Boolean).join(" · "); },
     isShort(b) { return this.issues(b).some((i) => i.code === "short"); },
     // ------------------------------------------------ all targets -> staged -> on a night
     tState(t) {

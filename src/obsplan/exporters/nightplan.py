@@ -104,7 +104,7 @@ def night_plan(p, run_id, night_id, schedule_id=None, tz_name: str | None = None
                    warnings=[_brief(i, b, tz) for i in val["blocks"].get(b["id"], [])])
         rows.append(row)
         if b.get("target_id") and b["kind"] == "science":
-            t = targets.get(b["target_id"])
+            t = targets.get(b["window_key"])             # a window with its own setup or pointings is listed apart
             if t is None:
                 full = p.get_target(b["target_id"])
                 pts = [dict(q, ra_s=format_ra(q["ra"], precision=2), dec_s=format_dec(q["dec"], precision=1, plus=True),
@@ -118,9 +118,11 @@ def night_plan(p, run_id, night_id, schedule_id=None, tz_name: str | None = None
                     key = tuple(q["steps"])
                     q["same_as"] = first.get(key) if key else None
                     first.setdefault(key, q["name"])
-                t = targets[b["target_id"]] = dict(
+                t = targets[b["window_key"]] = dict(
                     id=b["target_id"], name=b["label"], ra=row["ra"], dec=row["dec"], notes=(full.get("notes") or "").strip(),
-                    windows=[], pointings=pts, has_notes=any(q.get("notes") for q in pts))
+                    windows=[], pointings=pts, has_notes=any(q.get("notes") for q in pts),
+                    setup=row["config"] if b.get("setup_id") else "",
+                    chart=not any(x["id"] == b["target_id"] for x in targets.values()))      # the chart once per target
             t["windows"].append(row["times"][0])
     events = [("Sunset", nt.sunset), ("12° twilight", nt.nautical[0]), ("18° twilight", nt.astronomical[0]),
               ("18° twilight", nt.astronomical[1]), ("12° twilight", nt.nautical[1]), ("Sunrise", nt.sunrise)]
@@ -139,7 +141,7 @@ def night_plan(p, run_id, night_id, schedule_id=None, tz_name: str | None = None
         from .nightfig import night_figure
         try:
             vis = p.visibility(run_id, night_id, kinds=("science", "standard", "sky"), step_min=5.0,
-                               target_ids=[t for t in targets] or [-1],
+                               target_ids=sorted({t["id"] for t in targets.values()}) or [-1],
                                standards=[b["standard_name"] for b in blocks if b.get("standard_name")])
             fig = night_figure(vis, blocks, w, cons.max_airmass, {b["label"]: b.get("color") for b in blocks if b["kind"] == "science"})
         except Exception:                        # the plan is still worth printing without its picture

@@ -71,7 +71,7 @@
             <div class="qitem" :class="selB && selB.id===b.id && 'sel'" @click="select(b)" draggable="true" @dragstart="dragIdx=i" @dragover.prevent @drop="dropAt(i)">
               <span class="faint">⠿</span><span class="dot" :style="`background:${blkColor(b)}`"></span>
               <span class="grow"><b x-text="b.label"></b> <span class="muted small" x-text="b.kind!=='science' ? b.kind : (b.configuration_name || '')"></span>
-                <div class="small" x-show="b.target_id" :class="isShort(b) ? 'warn' : 'faint'" x-text="needText(b.n_science, b.needed_s)"></div></span>
+                <div class="small" x-show="b.target_id" :class="isShort(b) ? 'warn' : 'faint'" x-text="[(b.other_pointings || []).length ? ownText(b).split(' · ').pop() : '', needText(b.n_science, b.needed_s).split(' · ').pop()].filter(Boolean).join(' · ')"></div></span>
               <span class="mono small" x-text="`${lt(b.start_utc)}–${lt(b.end_utc)}`"></span><span class="small" x-text="OP.fmtDur(b.duration_s)" style="width:44px;text-align:right"></span>
               <span x-show="b.locked">🔒</span>
               <span x-show="issues(b).length" :class="hasErr(b) ? 'err' : 'warn'" x-text="hasErr(b) ? '✕' : '!'" :title="issues(b).map(x=>OP.msg(x.message)).join('\n')"></span>
@@ -111,17 +111,25 @@
             <template x-for="c in configs"><option :value="c.id" x-text="c.name" :selected="c.id===selB.effective_configuration_id"></option></template></select></label>
 
           <template x-if="selB.target_id"><div style="margin-top:10px">
-            <div class="row small"><b x-text="needText(selB.n_science, selB.needed_s)"></b><span class="grow"></span>
+            <div class="row small"><b x-text="needFull(selB.n_science, selB.needed_s)"></b><span class="grow"></span>
               <button class="sm ghost" x-show="selB.start_utc && selB.needed_s && !selB.locked" @click="fitToNeed()" title="set the window to what the pointings need, rounded up to 5 min">Fit window</button></div>
             <template x-for="m in issues(selB)"><div class="msg small" :class="m.level"><span class="ic" x-text="m.level==='error'?'✕':'!'"></span><span x-text="OP.msg(m.message)"></span></div></template>
-            <table class="t small ptable" x-show="selB.pointings.length" style="margin-top:4px">
-              <template x-for="q in selB.pointings" :key="q.id"><tr>
+            <label class="f" style="margin-top:6px" title="Normally each pointing is observed in the setup chosen on the target's page. Choose a setup here to observe this window in that one instead, for example a second window for the same target in another setup.">Setup for this window
+              <select @change="setWindowSetup($event.target.value)"><option value="" :selected="!selB.setup_id">as set on the pointings</option>
+                <template x-for="c in configs" :key="c.id"><option :value="c.id" x-text="c.name" :selected="c.id===selB.setup_id"></option></template></select></label>
+            <table class="t small ptable" x-show="selB.pointings.length + selB.other_pointings.length" style="margin-top:6px">
+              <template x-for="q in selB.pointings" :key="'in' + q.id"><tr>
+                <td style="width:18px"><input type="checkbox" checked @change="togglePointing(q.id, false)" title="observed in this window; untick to leave it out of this window"></td>
                 <td><a :href="`/runs/${OP.runId}/targets/${selB.target_id}?pointing=${q.id}`" x-text="q.name"></a><span class="faint" x-show="q.role!=='science'" x-text="' ' + q.role"></span>
                   <div class="faint" x-text="q.configuration_name || ''"></div></td>
                 <td><span x-text="q.recipe_name || (q.role==='science' ? 'no exposure preset' : '')"></span><div class="faint" x-text="q.exposure_summary || ''"></div></td>
                 <td class="num" x-text="q.total_s ? OP.fmtDur(q.total_s) : ''"></td></tr></template>
+              <template x-for="q in selB.other_pointings" :key="'out' + q.id"><tr class="faint">
+                <td><input type="checkbox" @change="togglePointing(q.id, true)" title="not in this window; tick to include it"></td>
+                <td x-text="q.name"></td><td colspan="2">not in this window</td></tr></template>
             </table>
             <template x-for="sw in switchesIn(selB)"><div class="swrow small"><span class="ic">⇄</span><span x-text="'Setup change: ' + swText(sw)"></span></div></template>
+            <div class="row" style="margin-top:6px"><button class="sm" @click="anotherWindow()" title="stage a second window for this target, for example to observe a pointing again in another setup, or on another night">Another window for this target</button></div>
             <div class="faint small" style="margin-top:4px">Exposures are set on the target's pointings and are only listed here as a reminder; they never change the window.</div>
           </div></template>
 
@@ -145,7 +153,7 @@
               :style="'cursor:grab' + (upWin(b.target_id) === null ? ';opacity:.55' : '')">
             <span class="faint">⠿</span><span class="dot" :style="`background:${blkColor(b)}`"></span>
             <span class="grow"><span x-text="b.label"></span> <span class="faint small" x-text="'P'+(b.priority||3)"></span>
-              <div class="small muted" x-text="needText(b.n_science, b.needed_s)"></div><div class="small faint" x-text="upText(b.target_id)"></div></span>
+              <div class="small muted" x-text="needText(b.n_science, b.needed_s)"></div><div class="small" x-show="ownText(b)" x-text="ownText(b)"></div><div class="small faint" x-text="upText(b.target_id)"></div></span>
             <button class="sm" @click.stop="append(b)" title="put it after the last block of this night">+ night</button>
             <button class="sm ghost" @click.stop="unstage(b)" title="take it off the staged list" aria-label="unstage">✕</button></div></template>
           <div class="empty" x-show="!staged.length">Nothing staged. Pick targets below.</div>

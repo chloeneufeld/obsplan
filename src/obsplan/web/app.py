@@ -800,11 +800,11 @@ def create_app(db_path: str | None = None) -> FastAPI:
             return res
         run = proj.get_run(rid)
         tag = next((n["date"] for n in run["nights"] if n["id"] == night_id), "all") if night_id else "all"
-        if night_id:   # Keck convention: name the file for the observing date, e.g. 2027mar09.lst
+        if night_id:   # Keck convention: name the file for the observing date, e.g. 2027mar09.txt
             d = dt.date.fromisoformat(tag)
-            fn = f"{d.year}{d.strftime('%b').lower()}{d.day:02d}.lst"
+            fn = f"{d.year}{d.strftime('%b').lower()}{d.day:02d}.txt"
         else:
-            fn = f"{_fname(run, 'starlist_all')}.lst"
+            fn = f"{_fname(run, 'starlist_all')}.txt"
         return PlainTextResponse(res["text"], headers={"Content-Disposition": f'attachment; filename="{fn}"'})
 
     @app.get("/api/runs/{rid}/export/pointings.csv")

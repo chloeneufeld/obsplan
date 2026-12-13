@@ -94,10 +94,10 @@
 {% for t in d.targets %}
 <div class="target">
   <table class="head"><tr>
-    <td><h3>{{ t.name }}<span class="mono">{{ t.ra }} {{ t.dec }}</span></h3>
+    <td><h3>{{ t.name }}{% if t.setup %} · {{ t.setup }}{% endif %}<span class="mono">{{ t.ra }} {{ t.dec }}</span></h3>
       <div class="when mono">{{ t.windows|join(', ') }} {{ d.zones[0] }}</div>
       {% if t.notes %}<div class="notes">{{ t.notes }}</div>{% endif %}</td>
-    <td class="chart"><img src="/api/targets/{{ t.id }}/chart.png" alt="finding chart for {{ t.name }}"></td>
+    {% if t.chart %}<td class="chart"><img src="/api/targets/{{ t.id }}/chart.png" alt="finding chart for {{ t.name }}"></td>{% endif %}
   </tr></table>
   {% if t.pointings %}
   <table>

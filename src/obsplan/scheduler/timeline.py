@@ -20,8 +20,9 @@ from ..astronomy.visibility import Constraints, check_interval, local_str, tok
 
 def validate_blocks(blocks: list[dict], window: dict, site, constraints: Constraints, instrument,
                     standards_needed: dict | None = None, target_windows: dict | None = None) -> dict:
-    """``target_windows``: per target id, the lengths (s) of its windows on every night of the plan; without it
-    each window is compared with what the target needs on its own."""
+    """``target_windows``: per ``window_key`` (a target, with the setup and pointings where a window has its own),
+    the lengths (s) of those windows on every night of the plan; without it each window is compared with what it
+    needs on its own."""
     ws, we = Time(window["start_utc"]), Time(window["end_utc"])
     placed = sorted([b for b in blocks if b.get("start_utc")], key=lambda b: b["start_utc"])
     results = {}
@@ -54,7 +55,7 @@ def validate_blocks(blocks: list[dict], window: dict, site, constraints: Constra
                 issues.append(dict(level=lvl, code=iss["code"], message=iss["message"]))
         if b.get("target_id") and b["kind"] == "science":
             need, n = b.get("needed_s"), b.get("n_science") or 0
-            mine = (target_windows or {}).get(b["target_id"]) or [b["duration_s"]]
+            mine = (target_windows or {}).get(b.get("window_key", b["target_id"])) or [b["duration_s"]]
             have = sum(mine)
             pts = f"{n} pointing{'' if n == 1 else 's'}"
             if not n:

@@ -265,3 +265,44 @@ def test_bulk_delete_and_stage_over_http(tmp_path):
     assert r.status_code == 422 and "on the schedule: A" in r.json()["error"]["message"] and len(c.get(f"/api/runs/{rid}/targets").json()) == 3
     assert c.post(f"/api/runs/{rid}/targets/delete", json={"ids": ids, "remove_blocks": True}).json()["deleted"] == 3
     assert c.get(f"/api/runs/{rid}/targets").json() == [] and c.get(f"/api/runs/{rid}/blocks").json() == []
+
+
+def test_a_second_window_with_its_own_setup_and_pointings(project):
+    """One pointing that needs two setups: the target gets a second window, in the other setup and limited to that
+    pointing.  Each kind of window is judged for length on its own, and the setup change between them is listed."""
+    r = project.create_run("two setups", default_config=dict(name="low", slicer="medium", blue_grating="BL", blue_cwave=4550.0))
+    rid = r["id"]
+    high = project.add_configuration(rid, "high", dict(slicer="medium", blue_grating="BL", blue_cwave=4550.0, red_grating="RL", red_cwave=8950.0))
+    n = project.add_night(rid, "2027-03-09")
+    project.add_recipe(rid, "2x600", dict(n_exp=2, exptime_s=600))
+    t = project.add_target(rid, "BH", ra=183.91, dec=36.33)
+    p0, p1 = (project.add_pointing(t["id"], pa=0, east_arcsec=20 * k) for k in range(2))
+    a = project.add_block(rid, target_id=t["id"], night_id=n["id"], start_utc="2027-03-10T08:00:00Z")
+    (b,) = project.stage_targets(rid, [t["id"]], again=True)
+    assert a["window_key"] == b["window_key"] and a["setup_id"] is None and a["other_pointings"] == []
+    b = project.update_block(b["id"], configuration_id=high["id"], only_pointings=[p0["id"], 999999])
+    assert b["setup_id"] == high["id"] and b["configuration_name"] == "high" and b["only_pointings"] == [p0["id"]]
+    assert [q["name"] for q in b["pointings"]] == [p0["name"]] and b["pointings"][0]["configuration_name"] == "high"
+    assert [q["name"] for q in b["other_pointings"]] == [p1["name"]] and b["n_science"] == 1
+    assert b["needed_s"] < a["needed_s"] and b["duration_s"] == b["suggested_s"] and b["window_key"] != a["window_key"]
+    b = project.schedule_block_at(rid, b["id"], n["id"])
+    v = project.validate_night(rid, n["id"])
+    assert not any(i["code"] == "short" for x in v["blocks"].values() for i in x)          # each has what it needs
+    assert [(s["from_name"], s["to_name"], s["within"]) for s in v["switches"]] == [("low", "high", False)]
+    project.update_block(b["id"], duration_s=600)                                           # the second one too short: only it warns
+    v = project.validate_night(rid, n["id"])
+    assert [i["code"] for i in v["blocks"][b["id"]]] == ["short"] and "1 pointing" in v["blocks"][b["id"]][0]["message"]
+    assert not v["blocks"][a["id"]]
+    # the observing log and the printed plan follow: both pointings in low, then the one pointing in high
+    from obsplan.exporters.nightplan import night_plan
+    from obsplan.project.nightlog import rows_from_plan
+    rows = rows_from_plan(project, rid, n["id"])
+    count = lambda name: sum(1 for x in rows if x.get("target") == name)
+    assert len([x for x in rows if x.get("kind") == "separator"]) == 2 and count(p0["name"]) == 2 * count(p1["name"]) > 0
+    d = night_plan(project, rid, n["id"], figure=False)
+    assert [(x["name"], x["setup"], len(x["pointings"]), x["chart"]) for x in d["targets"]] == [("BH", "", 2, True), ("BH", "high", 1, False)]
+    assert [s["name"] for s in d["setups"]] == ["low", "high"]
+    # choosing every pointing again, or no setup, is the plain window
+    c = project.update_block(b["id"], configuration_id=None, only_pointings=[p0["id"], p1["id"]])
+    assert c["only_pointings"] is None and c["setup_id"] is None and c["window_key"] == a["window_key"]
+    assert project.branch_schedule(project.schedule(rid)["id"], "copy")                     # copies keep the choices
